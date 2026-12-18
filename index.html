@@ -18,9 +18,22 @@
     }
     .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
     .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+    @keyframes slideInRight {
+      from { transform: translateX(100%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    @keyframes fadeInUp {
+      from { transform: translateY(12px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .animate-drawer { animation: slideInRight 0.25s ease-out; }
+    .animate-toast { animation: fadeInUp 0.2s ease-out; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
+
+  <!-- CONTAINER TOAST NOTIFICATION -->
+  <div id="toast-container" class="fixed top-20 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
 
   <!-- NAVBAR -->
   <header class="bg-white shadow-sm sticky top-0 z-40">
@@ -46,7 +59,7 @@
           <i id="refresh-icon" class="fas fa-sync-alt text-sm"></i>
         </button>
 
-        <!-- Tombol Pesanan Terakhir (Untuk Pembatalan / Cek Struk) -->
+        <!-- Tombol Pesanan Terakhir -->
         <button id="btn-last-order" onclick="openLastOrderModal()" class="hidden items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition">
           <i class="fas fa-receipt"></i>
           <span id="btn-last-order-label" class="hidden md:inline">Pesanan Terakhir</span>
@@ -61,7 +74,7 @@
         <!-- Tombol Keranjang -->
         <button onclick="toggleCart(true)" class="relative flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-md transition">
           <i class="fas fa-shopping-bag"></i>
-          <span>Keranjang</span>
+          <span class="hidden sm:inline">Keranjang</span>
           <span id="cart-badge" class="bg-white text-amber-700 text-xs font-bold px-2 py-0.5 rounded-full">0</span>
         </button>
       </div>
@@ -86,15 +99,24 @@
       </div>
     </div>
 
-    <!-- Filter Kategori (Dirender Otomatis Sesuai Produk & Storage) -->
-    <div class="flex items-center gap-2 overflow-x-auto pb-4 mb-6 custom-scroll" id="category-filters">
-      <!-- Tombol kategori dirender otomatis oleh JavaScript -->
+    <!-- Bar Pencarian & Filter Kategori -->
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+      <div class="flex items-center gap-2 overflow-x-auto pb-2 md:pb-0 custom-scroll" id="category-filters"></div>
+
+      <div class="relative w-full md:w-72 flex-shrink-0">
+        <i class="fas fa-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+        <input 
+          type="text" 
+          id="search-input" 
+          oninput="handleSearch(this.value)"
+          placeholder="Cari nama barang atau kode..." 
+          class="w-full pl-10 pr-4 py-2 rounded-full border border-slate-200 bg-white text-sm focus:outline-none focus:border-amber-600 shadow-sm"
+        />
+      </div>
     </div>
 
     <!-- Grid Katalog -->
-    <div id="product-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-      <!-- Produk dirender via JavaScript -->
-    </div>
+    <div id="product-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6"></div>
 
   </main>
 
@@ -109,8 +131,8 @@
   <!-- ========================================== -->
   <!-- DRAWER KERANJANG & CHECKOUT                -->
   <!-- ========================================== -->
-  <div id="cart-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden justify-end">
-    <div class="bg-white w-full max-w-md h-full flex flex-col shadow-2xl animate-fade-in">
+  <div id="cart-modal" onclick="if(event.target === this) toggleCart(false)" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden justify-end">
+    <div class="bg-white w-full max-w-md h-full flex flex-col shadow-2xl animate-drawer">
       <div class="p-5 border-b border-slate-200 flex justify-between items-center">
         <h3 class="font-bold text-lg flex items-center gap-2">
           <i class="fas fa-shopping-bag text-amber-600"></i> Keranjang Pesanan
@@ -170,7 +192,7 @@
   <!-- ========================================== -->
   <!-- MODAL STRUK, AUTO KONFIRMASI & PEMBATALAN  -->
   <!-- ========================================== -->
-  <div id="order-receipt-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+  <div id="order-receipt-modal" onclick="if(event.target === this) closeOrderReceiptModal()" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
     <div class="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
       <div id="receipt-header" class="p-5 bg-amber-600 text-white flex justify-between items-center">
         <div class="flex items-center gap-3">
@@ -186,13 +208,12 @@
       </div>
 
       <div class="p-5 overflow-y-auto custom-scroll space-y-4">
-        <!-- Banner Timer Auto Konfirmasi -->
         <div id="auto-confirm-banner" class="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center justify-between">
           <div class="flex items-center gap-2.5">
             <i class="fas fa-clock text-amber-600 text-base animate-pulse"></i>
             <div>
               <p class="text-xs font-bold text-amber-900">Auto-Konfirmasi Pesanan</p>
-              <p class="text-[11px] text-amber-700">Pesanan otomatis terkonfirmasi jika tidak dibatalkan</p>
+              <p class="text-[11px] text-amber-700">Otomatis terkonfirmasi jika tidak dibatalkan</p>
             </div>
           </div>
           <span id="auto-confirm-timer" class="font-mono font-bold text-sm bg-amber-600 text-white px-2.5 py-1 rounded-lg">01:00</span>
@@ -211,9 +232,9 @@
             <span class="text-slate-500">Waktu Order:</span>
             <span id="receipt-time" class="text-slate-700">-</span>
           </div>
-          <div class="flex justify-between">
+          <div class="flex justify-between gap-2">
             <span class="text-slate-500">Status:</span>
-            <span id="receipt-status-badge" class="font-bold text-amber-600">MENUNGGU KONFIRMASI</span>
+            <span id="receipt-status-badge" class="font-bold text-amber-600 text-right">MENUNGGU KONFIRMASI</span>
           </div>
         </div>
 
@@ -227,11 +248,10 @@
           <span id="receipt-total" class="font-bold text-lg text-amber-600">Rp 0</span>
         </div>
 
-        <!-- Form Pembatalan Pesanan (Hilang otomatis setelah 1 menit terkonfirmasi) -->
         <div id="cancel-order-section" class="pt-3 border-t border-slate-200 space-y-2.5">
-          <label class="block text-xs font-bold text-rose-700">Ingin membatalkan pesanan ini sebelum terkonfirmasi?</label>
+          <label class="block text-xs font-bold text-rose-700">Ingin membatalkan pesanan sebelum terkonfirmasi?</label>
           <input type="text" id="cancel-reason-input" placeholder="Tulis alasan pembatalan (Contoh: Salah pesan item)..." class="w-full px-3 py-2 rounded-xl border border-rose-200 text-xs focus:outline-none focus:border-rose-500 bg-rose-50/40"/>
-          <button id="btn-cancel-order" onclick="cancelCurrentOrder()" class="w-full py-2.5 rounded-xl font-bold text-xs text-white bg-rose-600 hover:bg-rose-700 transition flex items-center justify-center gap-2 shadow-xs">
+          <button id="btn-cancel-order" onclick="cancelCurrentOrder()" class="w-full py-2.5 rounded-xl font-bold text-xs text-white bg-rose-600 hover:bg-rose-700 transition flex items-center justify-center gap-2 shadow-sm">
             <i class="fas fa-ban"></i>
             <span>Batalkan Pesanan &amp; Kembalikan Stok</span>
           </button>
@@ -249,7 +269,7 @@
   <!-- ========================================== -->
   <!-- MODAL INVENTORY KELUAR-MASUK (ADMIN)       -->
   <!-- ========================================== -->
-  <div id="admin-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+  <div id="admin-modal" onclick="if(event.target === this) closeAdminModal()" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
     <div class="bg-white w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
       
       <div class="p-5 bg-slate-800 text-white flex justify-between items-center">
@@ -273,7 +293,7 @@
         <h4 class="font-bold text-lg text-slate-800">Akses Khusus Secretary / Treasure</h4>
         <p class="text-sm text-slate-500 max-w-sm mx-auto">Masukkan PIN untuk melihat dan mengelola stok masuk/keluar.</p>
         <div class="max-w-xs mx-auto flex gap-2">
-          <input type="password" id="admin-pin-input" placeholder="Masukkan PIN..." class="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-center font-bold tracking-widest focus:outline-none focus:border-amber-600"/>
+          <input type="password" id="admin-pin-input" onkeydown="if(event.key==='Enter') verifyAdminPin()" placeholder="Masukkan PIN..." class="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-center font-bold tracking-widest focus:outline-none focus:border-amber-600"/>
           <button onclick="verifyAdminPin()" class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl transition">Buka</button>
         </div>
       </div>
@@ -308,7 +328,7 @@
                   Simpan Stok
                 </button>
               </div>
-              <input type="text" id="inv-note-input" placeholder="ISI NAMA PJ Brangkas)" class="w-full mt-2 px-3 py-1.5 rounded-lg border border-amber-200 text-xs bg-white"/>
+              <input type="text" id="inv-note-input" placeholder="Isi Nama PJ Brangkas / Keterangan mutasi..." class="w-full mt-2 px-3 py-1.5 rounded-lg border border-amber-200 text-xs bg-white"/>
             </div>
 
             <div class="overflow-x-auto border border-slate-200 rounded-xl">
@@ -365,40 +385,23 @@
     // 1. KONFIGURASI TOKO & GOOGLE SPREADSHEET
     // =========================================================================
     const STORE_CONFIG = {
-      // 1. LINK WEBHOOK UNTUK STRUK PESANAN PELANGGAN (CHECKOUT)
       discordWebhookUrl: "https://discord.com/api/webhooks/1581779016539439134/o6bnepg02HyJZtdRQijhfOKfzu2CZ6PRtiyrC0ldZOwKV2HQc879AigD9QxyT7gExmAE",
-
-      // 2. LINK WEBHOOK KHUSUS LAPORAN BARANG MASUK (+)
       discordMasukWebhookUrl: "https://discord.com/api/webhooks/1581990644904366200/giv_8JxUEixtvwHGRdh8SSWfJU_vp7xu_cAvBDw-3zL8dpzl1jnEh_wbku-VQWknFmzh",
-
-      // 3. LINK WEBHOOK KHUSUS LAPORAN BARANG KELUAR (-)
       discordKeluarWebhookUrl: "https://discord.com/api/webhooks/1581990555011911781/LwdIEUhdabKR2aPIhCo_SER6sl2SLrtF6dRw_lTh43Ai_LIsVj5t_DsnD5MMhKgL2W9G",
-
-      // 4. LINK WEBHOOK LAPORAN PEMBATALAN & AUTO KONFIRMASI PESANAN
       discordCancelWebhookUrl: "https://discord.com/api/webhooks/1581779016539439134/o6bnepg02HyJZtdRQijhfOKfzu2CZ6PRtiyrC0ldZOwKV2HQc879AigD9QxyT7gExmAE",
       discordConfirmWebhookUrl: "https://discord.com/api/webhooks/1581779016539439134/o6bnepg02HyJZtdRQijhfOKfzu2CZ6PRtiyrC0ldZOwKV2HQc879AigD9QxyT7gExmAE",
-      
-      // URL WEB APP GOOGLE APPS SCRIPT ANDA
       googleSheetWebAppUrl: "https://script.google.com/macros/s/AKfycbwHWv8B9rxtEgwD2M_oPaF26nchpouf9zHBi5I-Vmqr-AAdut8dLs1VqQbw7VkCz9bKjA/exec",
-
-      // Waktu Auto-Konfirmasi setelah checkout dalam detik (60 detik = 1 menit)
       autoConfirmSeconds: 60,
-
-      // Interval polling realtime dalam milidetik (15000 = 15 detik)
       realtimeIntervalMs: 15000,
-
-      // PIN untuk membuka menu Inventory & Stok
       adminPin: "1234",
-      
-      // Nama Toko di Laporan Discord
       storeName: "Mugen Osaka MC",
-
-      // Versi Katalog
-      catalogVersion: "v2.0"
+      catalogVersion: "v2.1"
     };
 
+    const FALLBACK_IMG = "https://placehold.co/400x300/f1f5f9/94a3b8?text=Mugen+Store";
+
     // =========================================================================
-    // 2. DATA KATALOG & STOK AWAL (SEMUA BARANG TOKO & STORAGE)
+    // 2. DATA KATALOG & STOK AWAL
     // =========================================================================
     const INITIAL_PRODUCTS = [
       {
@@ -416,7 +419,7 @@
         category: "ADD ON",
         price: 4000,
         stock: 10,
-        image: "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEinw5woL6IMyldj3zO16EypkbgmPgwtguDA4UNYEv5j7kfNQ5S1GMUFF5lzjh4QMa07-hPdvL-09EMCGrGSdr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr_YmkZTgwMGDr/s120/DAWDSDASDWADASDW.png",
+        image: FALLBACK_IMG, // Ganti dengan URL gambar Vest yang valid
         desc: "MAKS 1 ORANG 10 VEST"
       },
       {
@@ -476,7 +479,7 @@
     ];
 
     // =========================================================================
-    // 3. STATE MANAGEMENT & SINKRONISASI GOOGLE SPREADSHEET REALTIME
+    // 3. STATE MANAGEMENT & HELPER UI
     // =========================================================================
     if (localStorage.getItem('mugen_catalog_version') !== STORE_CONFIG.catalogVersion) {
       localStorage.removeItem('blogger_drink_products');
@@ -488,13 +491,54 @@
     let lastCompletedOrder = JSON.parse(localStorage.getItem('mugen_last_order')) || null;
     let cart = [];
     let currentCategory = "Semua";
+    let searchQuery = "";
     let isSyncing = false;
+    let isProcessingCheckout = false;
     let autoConfirmIntervalId = null;
     let isAutoConfirmProcessing = false;
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const styles = {
+        success: "bg-emerald-600 text-white",
+        error: "bg-rose-600 text-white",
+        warning: "bg-amber-600 text-white",
+        info: "bg-slate-800 text-white"
+      };
+      const icons = {
+        success: "fa-check-circle",
+        error: "fa-exclamation-circle",
+        warning: "fa-exclamation-triangle",
+        info: "fa-info-circle"
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto animate-toast flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg text-xs font-semibold ${styles[type] || styles.info}`;
+      toast.innerHTML = `<i class="fas ${icons[type] || icons.info} text-sm"></i><span class="flex-grow">${escapeHtml(message)}</span>`;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 250);
+      }, 3200);
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
 
     function saveLocalCache() {
       localStorage.setItem('blogger_drink_products', JSON.stringify(products));
       localStorage.setItem('blogger_drink_logs', JSON.stringify(inventoryLogs));
+    }
+
+    function formatRupiah(angka) {
+      return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka);
     }
 
     function updateLastOrderButton() {
@@ -526,16 +570,15 @@
       sheetProducts.forEach(sp => {
         if (sp && sp.id) {
           const cleanId = String(sp.id).trim();
-          const cleanCat = String(sp.category || "Lainnya").trim().toUpperCase() === "STORAGEN" 
-            ? "STORAGE" 
-            : String(sp.category || "Lainnya").trim();
+          const rawCat = String(sp.category || "Lainnya").trim();
+          const cleanCat = rawCat.toUpperCase() === "STORAGEN" ? "STORAGE" : rawCat;
 
           mergedMap.set(cleanId, {
             ...sp,
             id: cleanId,
             category: cleanCat,
             price: Number(sp.price) || 0,
-            stock: Number(sp.stock) || 0
+            stock: Math.max(0, Number(sp.stock) || 0)
           });
         }
       });
@@ -548,10 +591,7 @@
         }
       });
 
-      return {
-        mergedList: Array.from(mergedMap.values()),
-        hasNewItems
-      };
+      return { mergedList: Array.from(mergedMap.values()), hasNewItems };
     }
 
     function updateSyncStatus(state, text) {
@@ -559,13 +599,13 @@
       if (!el) return;
       if (state === 'syncing') {
         el.className = "text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 flex items-center gap-1";
-        el.innerHTML = `<i class='fas fa-circle-notch fa-spin'></i> ${text || 'Sinkronisasi...'}`;
+        el.innerHTML = `<i class="fas fa-circle-notch fa-spin"></i> ${escapeHtml(text || 'Sinkronisasi...')}`;
       } else if (state === 'connected') {
         el.className = "text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 flex items-center gap-1";
-        el.innerHTML = `<i class='fas fa-check-circle'></i> ${text || 'Sheets Realtime'}`;
+        el.innerHTML = `<i class="fas fa-check-circle"></i> ${escapeHtml(text || 'Sheets Realtime')}`;
       } else {
         el.className = "text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 flex items-center gap-1";
-        el.innerHTML = `<i class='fas fa-exclamation-triangle'></i> ${text || 'Offline / Belum Konek'}`;
+        el.innerHTML = `<i class="fas fa-exclamation-triangle"></i> ${escapeHtml(text || 'Offline')}`;
       }
     }
 
@@ -575,7 +615,7 @@
         updateSyncStatus('error', 'URL Sheets Belum Diisi');
         return;
       }
-      if (isSyncing) return;
+      if (isSyncing || isProcessingCheckout) return;
 
       isSyncing = true;
       const refreshIcon = document.getElementById('refresh-icon');
@@ -583,7 +623,8 @@
       updateSyncStatus('syncing', 'Sync Sheets...');
 
       try {
-        const res = await fetch(url + "?t=" + new Date().getTime());
+        const res = await fetch(url + "?t=" + Date.now());
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
         if (data.status === "success") {
@@ -592,13 +633,10 @@
           products = mergedList;
 
           if (sheetProducts.length === 0 || hasNewItems) {
-            await pushToSpreadsheet({
-              action: "init_products",
-              products: products
-            });
+            await pushToSpreadsheet({ action: "init_products", products });
           }
 
-          if (data.logs) {
+          if (Array.isArray(data.logs)) {
             inventoryLogs = data.logs;
           }
 
@@ -611,6 +649,7 @@
           }
 
           updateSyncStatus('connected', 'Live Sheets');
+          if (manualTrigger) showToast('Data stok berhasil disinkronkan!', 'success');
         } else {
           updateSyncStatus('error', 'Gagal Baca Sheets');
         }
@@ -631,15 +670,11 @@
       renderProducts();
       renderAdminData();
 
-      const ok = await pushToSpreadsheet({
-        action: "init_products",
-        products: products
-      });
-
+      const ok = await pushToSpreadsheet({ action: "init_products", products });
       if (ok) {
-        alert("✅ Semua barang (termasuk kategori STORAGE) berhasil dikirim ke Google Spreadsheet!");
+        showToast("Semua katalog berhasil dikirim ke Google Sheets!", "success");
       } else {
-        alert("⚠️ Gagal mengirim katalog ke Spreadsheet. Pastikan Apps Script sudah di-deploy dengan akses 'Anyone'.");
+        showToast("Gagal mengirim katalog. Cek akses deployment Apps Script.", "error");
       }
     }
 
@@ -666,7 +701,6 @@
       return false;
     }
 
-    // Helper kirim Embed ke Discord Webhook
     async function sendToDiscord(embedObj, targetWebhookUrl) {
       const webhookUrl = targetWebhookUrl || STORE_CONFIG.discordWebhookUrl;
       if (!webhookUrl || webhookUrl.includes("GANTI_DENGAN")) return false;
@@ -688,43 +722,52 @@
       }
     }
 
-    function formatRupiah(angka) {
-      return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka);
+    // =========================================================================
+    // 4. RENDER KATEGORI, PENCARIAN & KATALOG PRODUK
+    // =========================================================================
+    function handleSearch(val) {
+      searchQuery = String(val || '').trim().toLowerCase();
+      renderProducts();
     }
 
-    // =========================================================================
-    // 4. RENDER KATEGORI DINAMIS & KATALOG PRODUK
-    // =========================================================================
     function renderCategoryButtons() {
       const container = document.getElementById('category-filters');
       if (!container) return;
 
       const categories = ["Semua", ...new Set(products.map(p => p.category).filter(Boolean))];
+      container.innerHTML = '';
 
-      container.innerHTML = categories.map(cat => {
+      categories.forEach(cat => {
         const isActive = currentCategory.toLowerCase() === cat.toLowerCase();
-        const label = cat === "Semua" ? "Semua Barang" : cat;
-        const btnClass = isActive
-          ? "cat-btn active px-4 py-2 rounded-full text-sm font-semibold bg-slate-800 text-white transition whitespace-nowrap shadow-xs"
-          : "cat-btn px-4 py-2 rounded-full text-sm font-semibold bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition whitespace-nowrap";
-
-        return `<button onclick="filterCategory('${cat}')" class="${btnClass}">${label}</button>`;
-      }).join('');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = cat === "Semua" ? "Semua Barang" : cat;
+        btn.className = isActive
+          ? "px-4 py-2 rounded-full text-sm font-semibold bg-slate-800 text-white transition whitespace-nowrap shadow-sm"
+          : "px-4 py-2 rounded-full text-sm font-semibold bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition whitespace-nowrap";
+        btn.addEventListener('click', () => filterCategory(cat));
+        container.appendChild(btn);
+      });
     }
 
     function renderProducts() {
       const grid = document.getElementById('product-grid');
       grid.innerHTML = '';
 
-      const filtered = currentCategory === "Semua" 
-        ? products 
-        : products.filter(p => String(p.category).toLowerCase() === currentCategory.toLowerCase());
+      const filtered = products.filter(p => {
+        const matchCat = currentCategory === "Semua" || String(p.category).toLowerCase() === currentCategory.toLowerCase();
+        const matchSearch = !searchQuery ||
+          String(p.name).toLowerCase().includes(searchQuery) ||
+          String(p.id).toLowerCase().includes(searchQuery) ||
+          String(p.desc || '').toLowerCase().includes(searchQuery);
+        return matchCat && matchSearch;
+      });
 
       if (filtered.length === 0) {
         grid.innerHTML = `
           <div class="col-span-full text-center py-12 bg-white rounded-2xl border border-slate-200 text-slate-400">
             <i class="fas fa-box-open text-3xl mb-2"></i>
-            <p class="text-sm">Tidak ada barang di kategori <strong>${currentCategory}</strong>.</p>
+            <p class="text-sm">Tidak ada barang yang sesuai pencarian / kategori <strong>${escapeHtml(currentCategory)}</strong>.</p>
           </div>
         `;
         return;
@@ -733,32 +776,32 @@
       filtered.forEach(prod => {
         const isOut = prod.stock <= 0;
         const card = document.createElement('div');
-        card.className = "bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition flex flex-col";
+        card.className = "bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition flex flex-col";
         
         card.innerHTML = `
           <div class="relative h-48 overflow-hidden bg-slate-100">
-            <img src="${prod.image}" alt="${prod.name}" class="w-full h-full object-cover ${isOut ? 'grayscale opacity-60' : 'hover:scale-105 transition duration-300'}"/>
-            <span class="absolute top-3 left-3 bg-white/90 backdrop-blur-xs text-slate-800 text-xs font-bold px-2.5 py-1 rounded-lg shadow-xs">
-              ${prod.category}
+            <img src="${escapeHtml(prod.image)}" onerror="this.onerror=null;this.src='${FALLBACK_IMG}'" alt="${escapeHtml(prod.name)}" class="w-full h-full object-cover ${isOut ? 'grayscale opacity-60' : 'hover:scale-105 transition duration-300'}"/>
+            <span class="absolute top-3 left-3 bg-white/90 backdrop-blur-sm text-slate-800 text-xs font-bold px-2.5 py-1 rounded-lg shadow-sm">
+              ${escapeHtml(prod.category)}
             </span>
-            <span class="absolute bottom-3 right-3 ${isOut ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'} text-xs font-bold px-2.5 py-1 rounded-lg shadow-xs">
+            <span class="absolute bottom-3 right-3 ${isOut ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'} text-xs font-bold px-2.5 py-1 rounded-lg shadow-sm">
               ${isOut ? 'Stok Habis' : 'Stok: ' + prod.stock}
             </span>
           </div>
           <div class="p-4 flex-grow flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between gap-2">
-                <h3 class="font-bold text-slate-800 text-base leading-snug">${prod.name}</h3>
-                <span class="text-[10px] font-mono text-slate-400">${prod.id}</span>
+                <h3 class="font-bold text-slate-800 text-base leading-snug">${escapeHtml(prod.name)}</h3>
+                <span class="text-[10px] font-mono text-slate-400">${escapeHtml(prod.id)}</span>
               </div>
-              <p class="text-xs text-slate-500 mt-1 line-clamp-2">${prod.desc}</p>
+              <p class="text-xs text-slate-500 mt-1 line-clamp-2">${escapeHtml(prod.desc)}</p>
             </div>
             <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
               <span class="font-bold text-amber-600 text-base">${formatRupiah(prod.price)}</span>
               <button 
-                onclick="addToCart('${prod.id}')" 
+                onclick="addToCart('${escapeHtml(prod.id)}')" 
                 ${isOut ? 'disabled' : ''}
-                class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${isOut ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-amber-600 hover:bg-amber-700 text-white shadow-xs'}">
+                class="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${isOut ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'}">
                 <i class="fas fa-plus"></i> ${isOut ? 'Habis' : 'Tambah'}
               </button>
             </div>
@@ -796,7 +839,7 @@
       const existing = cart.find(item => item.id === productId);
       if (existing) {
         if (existing.qty >= product.stock) {
-          alert(`Maaf, sisa stok ${product.name} hanya ${product.stock}.`);
+          showToast(`Maaf, sisa stok ${product.name} hanya ${product.stock}.`, 'warning');
           return;
         }
         existing.qty += 1;
@@ -804,6 +847,7 @@
         cart.push({ ...product, qty: 1 });
       }
       updateCartBadge();
+      showToast(`${product.name} ditambahkan ke keranjang`, 'success');
     }
 
     function updateCartQty(productId, delta) {
@@ -815,8 +859,8 @@
 
       if (newQty <= 0) {
         cart.splice(itemIndex, 1);
-      } else if (newQty > product.stock) {
-        alert(`Stok maksimal tersedia hanya ${product.stock}.`);
+      } else if (!product || newQty > product.stock) {
+        showToast(`Stok maksimal tersedia hanya ${product ? product.stock : 0}.`, 'warning');
         return;
       } else {
         cart[itemIndex].qty = newQty;
@@ -863,13 +907,13 @@
         row.className = "flex items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-200";
         row.innerHTML = `
           <div class="flex-grow pr-2">
-            <h4 class="font-bold text-sm text-slate-800">${item.name}</h4>
+            <h4 class="font-bold text-sm text-slate-800">${escapeHtml(item.name)}</h4>
             <p class="text-xs text-amber-600 font-semibold">${formatRupiah(item.price)} x ${item.qty}</p>
           </div>
           <div class="flex items-center gap-2">
-            <button onclick="updateCartQty('${item.id}', -1)" class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 font-bold">-</button>
+            <button onclick="updateCartQty('${escapeHtml(item.id)}', -1)" class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 font-bold">-</button>
             <span class="text-sm font-bold w-5 text-center">${item.qty}</span>
-            <button onclick="updateCartQty('${item.id}', 1)" class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 font-bold">+</button>
+            <button onclick="updateCartQty('${escapeHtml(item.id)}', 1)" class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-slate-600 hover:bg-slate-100 font-bold">+</button>
           </div>
         `;
         container.appendChild(row);
@@ -882,16 +926,28 @@
     // 6. CHECKOUT, AUTO-KONFIRMASI (1 MENIT) & PEMBATALAN PESANAN
     // =========================================================================
     async function processCheckout() {
+      if (isProcessingCheckout) return;
+
       const custName = document.getElementById('cust-name').value.trim();
       const custPhone = document.getElementById('cust-phone').value.trim();
       const custPayment = document.getElementById('cust-payment').value;
       const custNote = document.getElementById('cust-note').value.trim() || "-";
 
       if (!custName || !custPhone) {
-        alert("Harap isi Nama Pemesan dan No IC!");
+        showToast("Harap isi Nama Pemesan dan No IC!", "warning");
         return;
       }
 
+      // Validasi stok terbaru sebelum memproses
+      for (const item of cart) {
+        const currentProd = products.find(p => p.id === item.id);
+        if (!currentProd || currentProd.stock < item.qty) {
+          showToast(`Stok ${item.name} tidak mencukupi (sisa ${currentProd ? currentProd.stock : 0}).`, "error");
+          return;
+        }
+      }
+
+      isProcessingCheckout = true;
       const btn = document.getElementById('btn-checkout');
       btn.disabled = true;
       btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Menyinkronkan &amp; Mengirim...`;
@@ -912,10 +968,7 @@
           products[prodIndex].stock -= item.qty;
           const sisaStok = products[prodIndex].stock;
 
-          updatedProductsPayload.push({
-            id: item.id,
-            stock: sisaStok
-          });
+          updatedProductsPayload.push({ id: item.id, stock: sisaStok });
 
           const logEntry = {
             time: orderTime,
@@ -931,8 +984,7 @@
 
           const sub = item.price * item.qty;
           grandTotal += sub;
-          itemsListText += `• **${item.name}** (${item.qty}x) — ${formatRupiah(sub)} *(Sisa stok: ${sisaStok})*
-`;
+          itemsListText += `• **${item.name}** (${item.qty}x) — ${formatRupiah(sub)} *(Sisa stok: ${sisaStok})*\n`;
 
           orderedItemsSnapshot.push({
             id: item.id,
@@ -945,7 +997,6 @@
 
       saveLocalCache();
 
-      // Simpan data pesanan terakhir dengan timestamp target auto-konfirmasi 1 menit
       lastCompletedOrder = {
         orderId,
         orderTime,
@@ -970,7 +1021,6 @@
         newLogs: newLogsPayload
       });
 
-      // Kirim ke Webhook Struk Pesanan Baru
       await sendToDiscord({
         title: `🧾 PESANAN BARU MASUK (${orderId})`,
         color: 15105570,
@@ -978,7 +1028,7 @@
           { name: "👤 Pemesan", value: `${custName} (${custPhone})`, inline: true },
           { name: "👤 PJ BRANGKAS", value: custPayment, inline: true },
           { name: "⏳ Status Awal", value: `Menunggu Konfirmasi (Auto-Confirm dalam ${STORE_CONFIG.autoConfirmSeconds} detik)`, inline: false },
-          { name: "📝 Daftar Pesanan", value: itemsListText, inline: false },
+          { name: "📝 Daftar Pesanan", value: itemsListText || "-", inline: false },
           { name: "📝 Catatan", value: custNote, inline: false },
           { name: "💰 Total Tagihan", value: `**${formatRupiah(grandTotal)}**`, inline: false }
         ],
@@ -992,8 +1042,9 @@
       
       btn.disabled = false;
       btn.innerHTML = `<i class="fab fa-discord text-lg"></i> <span>Checkout &amp; Cetak Struk</span>`;
+      isProcessingCheckout = false;
 
-      // Tampilkan modal struk & hitung mundur auto-konfirmasi
+      showToast(`Pesanan ${orderId} berhasil dikirim!`, "success");
       openLastOrderModal();
     }
 
@@ -1003,9 +1054,7 @@
         autoConfirmIntervalId = null;
       }
 
-      if (!lastCompletedOrder || lastCompletedOrder.status !== "MENUNGGU_KONFIRMASI") {
-        return;
-      }
+      if (!lastCompletedOrder || lastCompletedOrder.status !== "MENUNGGU_KONFIRMASI") return;
 
       const tick = () => {
         if (!lastCompletedOrder || lastCompletedOrder.status !== "MENUNGGU_KONFIRMASI") {
@@ -1039,9 +1088,7 @@
     }
 
     async function executeAutoConfirmOrder() {
-      if (!lastCompletedOrder || lastCompletedOrder.status !== "MENUNGGU_KONFIRMASI" || isAutoConfirmProcessing) {
-        return;
-      }
+      if (!lastCompletedOrder || lastCompletedOrder.status !== "MENUNGGU_KONFIRMASI" || isAutoConfirmProcessing) return;
 
       isAutoConfirmProcessing = true;
       const confirmTime = new Date().toLocaleString('id-ID');
@@ -1053,13 +1100,11 @@
 
       const itemsSummary = lastCompletedOrder.items
         .map(it => `• **${it.name}** (${it.qty}x) — ${formatRupiah(it.price * it.qty)}`)
-        .join('
-');
+        .join('\n');
 
-      // Kirim Laporan Auto-Konfirmasi ke Discord Webhook
       await sendToDiscord({
         title: `✅ PESANAN TERKONFIRMASI OTOMATIS (${lastCompletedOrder.orderId})`,
-        color: 3447003, // Warna Biru Discord
+        color: 3447003,
         fields: [
           { name: "👤 Pemesan", value: `${lastCompletedOrder.custName} (${lastCompletedOrder.custPhone})`, inline: true },
           { name: "👤 PJ BRANGKAS", value: lastCompletedOrder.custPayment, inline: true },
@@ -1070,11 +1115,11 @@
         footer: { text: `Terkonfirmasi pada: ${confirmTime}` }
       }, STORE_CONFIG.discordConfirmWebhookUrl);
 
-      // Perbarui tampilan modal jika sedang terbuka
       const modal = document.getElementById('order-receipt-modal');
       if (modal && !modal.classList.contains('hidden')) {
         openLastOrderModal();
       }
+      showToast(`Pesanan ${lastCompletedOrder.orderId} otomatis terkonfirmasi.`, "info");
 
       isAutoConfirmProcessing = false;
     }
@@ -1095,19 +1140,18 @@
       document.getElementById('receipt-time').innerText = lastCompletedOrder.orderTime;
       document.getElementById('receipt-total').innerText = formatRupiah(lastCompletedOrder.grandTotal);
 
-      const itemsHtml = lastCompletedOrder.items.map(it => `
+      document.getElementById('receipt-items-list').innerHTML = lastCompletedOrder.items.map(it => `
         <div class="flex justify-between items-center text-xs py-1 border-b border-slate-100 last:border-none">
-          <span class="font-semibold text-slate-800">${it.name} <span class="text-slate-500 font-normal">x${it.qty}</span></span>
+          <span class="font-semibold text-slate-800">${escapeHtml(it.name)} <span class="text-slate-500 font-normal">x${it.qty}</span></span>
           <span class="font-bold text-slate-700">${formatRupiah(it.price * it.qty)}</span>
         </div>
       `).join('');
-      document.getElementById('receipt-items-list').innerHTML = itemsHtml;
 
       if (lastCompletedOrder.status === "DIBATALKAN") {
         header.className = "p-5 bg-rose-600 text-white flex justify-between items-center";
         icon.className = "fas fa-ban text-2xl";
         title.innerText = "Pesanan Dibatalkan";
-        statusBadge.className = "font-bold text-rose-600";
+        statusBadge.className = "font-bold text-rose-600 text-right";
         statusBadge.innerText = `DIBATALKAN (${lastCompletedOrder.cancelReason})`;
         autoConfirmBanner.classList.add('hidden');
         cancelSection.classList.add('hidden');
@@ -1115,7 +1159,7 @@
         header.className = "p-5 bg-emerald-600 text-white flex justify-between items-center";
         icon.className = "fas fa-check-circle text-2xl";
         title.innerText = "Pesanan Terkonfirmasi!";
-        statusBadge.className = "font-bold text-emerald-600";
+        statusBadge.className = "font-bold text-emerald-600 text-right";
         statusBadge.innerText = `TERKONFIRMASI (${lastCompletedOrder.confirmedAt || 'Otomatis'})`;
         autoConfirmBanner.classList.add('hidden');
         cancelSection.classList.add('hidden');
@@ -1123,7 +1167,7 @@
         header.className = "p-5 bg-amber-600 text-white flex justify-between items-center";
         icon.className = "fas fa-hourglass-half text-2xl";
         title.innerText = "Menunggu Konfirmasi...";
-        statusBadge.className = "font-bold text-amber-600";
+        statusBadge.className = "font-bold text-amber-600 text-right";
         statusBadge.innerText = "MENUNGGU KONFIRMASI";
         autoConfirmBanner.classList.remove('hidden');
         cancelSection.classList.remove('hidden');
@@ -1142,22 +1186,17 @@
 
     async function cancelCurrentOrder() {
       if (!lastCompletedOrder || lastCompletedOrder.status !== "MENUNGGU_KONFIRMASI") {
-        alert("Pesanan sudah terkonfirmasi otomatis dan tidak dapat dibatalkan.");
+        showToast("Pesanan sudah terkonfirmasi otomatis dan tidak dapat dibatalkan.", "warning");
         openLastOrderModal();
         return;
       }
 
       const reason = document.getElementById('cancel-reason-input').value.trim();
       if (!reason) {
-        alert("Harap isi alasan pembatalan pesanan terlebih dahulu!");
+        showToast("Harap isi alasan pembatalan terlebih dahulu!", "warning");
         return;
       }
 
-      if (!confirm(`Yakin ingin membatalkan pesanan ${lastCompletedOrder.orderId}? Stok barang akan otomatis dikembalikan.`)) {
-        return;
-      }
-
-      // Hentikan timer auto-konfirmasi segera saat proses batal dimulai
       if (autoConfirmIntervalId) {
         clearInterval(autoConfirmIntervalId);
         autoConfirmIntervalId = null;
@@ -1178,10 +1217,7 @@
           products[prodIndex].stock += item.qty;
           const sisaStok = products[prodIndex].stock;
 
-          updatedProductsPayload.push({
-            id: item.id,
-            stock: sisaStok
-          });
+          updatedProductsPayload.push({ id: item.id, stock: sisaStok });
 
           const logEntry = {
             time: cancelTime,
@@ -1195,8 +1231,7 @@
           inventoryLogs.unshift(logEntry);
           newLogsPayload.push(logEntry);
 
-          returnedItemsText += `• **${item.name}** (+${item.qty}x) — *Sisa stok kembali: ${sisaStok}*
-`;
+          returnedItemsText += `• **${item.name}** (+${item.qty}x) — *Sisa stok kembali: ${sisaStok}*\n`;
         }
       });
 
@@ -1206,14 +1241,12 @@
       updateLastOrderButton();
       saveLocalCache();
 
-      // 1. Update pengembalian stok ke Google Sheets
       const sheetSuccess = await pushToSpreadsheet({
         action: "sync_transaction",
         updatedProducts: updatedProductsPayload,
         newLogs: newLogsPayload
       });
 
-      // 2. Kirim laporan pembatalan ke Webhook Discord
       const discordSuccess = await sendToDiscord({
         title: `❌ PEMBATALAN PESANAN (${lastCompletedOrder.orderId})`,
         color: 15548997,
@@ -1236,24 +1269,21 @@
       btnCancel.innerHTML = `<i class="fas fa-ban"></i> <span>Batalkan Pesanan &amp; Kembalikan Stok</span>`;
 
       openLastOrderModal();
-
-      alert(
-        `❌ Pesanan ${lastCompletedOrder.orderId} telah dibatalkan!
-` +
-        `• Pengembalian Stok Sheets: ${sheetSuccess ? 'Berhasil' : 'Gagal / Belum diatur'}
-` +
-        `• Laporan Batal Discord: ${discordSuccess ? 'Terkirim' : 'Gagal / Belum diatur'}`
+      showToast(
+        `Pesanan dibatalkan (Sheets: ${sheetSuccess ? 'OK' : 'Gagal'}, Discord: ${discordSuccess ? 'OK' : 'Gagal'})`,
+        sheetSuccess ? 'info' : 'warning'
       );
     }
 
     // =========================================================================
-    // 7. MANAJEMEN INVENTORY KELUAR-MASUK (ADMIN) + WEBHOOK TERPISAH
+    // 7. MANAJEMEN INVENTORY KELUAR-MASUK (ADMIN)
     // =========================================================================
     function openAdminModal() {
       const modal = document.getElementById('admin-modal');
       modal.classList.remove('hidden');
       modal.classList.add('flex');
       document.getElementById('admin-pin-input').value = '';
+      setTimeout(() => document.getElementById('admin-pin-input')?.focus(), 100);
     }
 
     function closeAdminModal() {
@@ -1269,9 +1299,9 @@
         document.getElementById('admin-dashboard').classList.remove('hidden');
         document.getElementById('admin-dashboard').classList.add('flex');
         renderAdminData();
-        syncFromSpreadsheet(true);
+        syncFromSpreadsheet(false);
       } else {
-        alert("PIN Salah!");
+        showToast("PIN Admin Salah!", "error");
       }
     }
 
@@ -1296,7 +1326,7 @@
 
     function renderAdminData() {
       const select = document.getElementById('inv-product-select');
-      select.innerHTML = products.map(p => `<option value="${p.id}">[${p.category}] ${p.name} (Stok: ${p.stock})</option>`).join('');
+      select.innerHTML = products.map(p => `<option value="${escapeHtml(p.id)}">[${escapeHtml(p.category)}] ${escapeHtml(p.name)} (Stok: ${p.stock})</option>`).join('');
 
       const stockTable = document.getElementById('admin-stock-table');
       stockTable.innerHTML = products.map(p => {
@@ -1309,9 +1339,9 @@
 
         return `
           <tr class="hover:bg-slate-50">
-            <td class="p-3 font-mono text-xs text-slate-500">${p.id}</td>
-            <td class="p-3 font-bold text-slate-800">${p.name}</td>
-            <td class="p-3 text-slate-600"><span class="bg-slate-100 px-2 py-0.5 rounded text-xs font-semibold">${p.category}</span></td>
+            <td class="p-3 font-mono text-xs text-slate-500">${escapeHtml(p.id)}</td>
+            <td class="p-3 font-bold text-slate-800">${escapeHtml(p.name)}</td>
+            <td class="p-3 text-slate-600"><span class="bg-slate-100 px-2 py-0.5 rounded text-xs font-semibold">${escapeHtml(p.category)}</span></td>
             <td class="p-3 text-slate-600">${formatRupiah(p.price)}</td>
             <td class="p-3 text-center font-bold text-base">${p.stock}</td>
             <td class="p-3 text-center">${statusBadge}</td>
@@ -1320,32 +1350,34 @@
       }).join('');
 
       const historyTable = document.getElementById('admin-history-table');
-      historyTable.innerHTML = inventoryLogs.map(log => {
-        const badge = log.type === 'MASUK' 
-          ? `<span class="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold">+ MASUK</span>`
-          : `<span class="bg-rose-100 text-rose-700 px-2 py-0.5 rounded text-xs font-bold">- KELUAR</span>`;
+      historyTable.innerHTML = inventoryLogs.length === 0
+        ? `<tr><td colspan="6" class="p-6 text-center text-slate-400 text-xs">Belum ada riwayat mutasi stok.</td></tr>`
+        : inventoryLogs.map(log => {
+            const badge = log.type === 'MASUK' 
+              ? `<span class="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold">+ MASUK</span>`
+              : `<span class="bg-rose-100 text-rose-700 px-2 py-0.5 rounded text-xs font-bold">- KELUAR</span>`;
 
-        return `
-          <tr class="hover:bg-slate-50">
-            <td class="p-3 text-xs text-slate-500 whitespace-nowrap">${log.time}</td>
-            <td class="p-3 font-semibold text-slate-800">${log.productName}</td>
-            <td class="p-3 text-center">${badge}</td>
-            <td class="p-3 text-center font-bold">${log.qty}</td>
-            <td class="p-3 text-center font-mono text-slate-600">${log.endingStock}</td>
-            <td class="p-3 text-xs text-slate-600">${log.note}</td>
-          </tr>
-        `;
-      }).join('');
+            return `
+              <tr class="hover:bg-slate-50">
+                <td class="p-3 text-xs text-slate-500 whitespace-nowrap">${escapeHtml(log.time)}</td>
+                <td class="p-3 font-semibold text-slate-800">${escapeHtml(log.productName)}</td>
+                <td class="p-3 text-center">${badge}</td>
+                <td class="p-3 text-center font-bold">${log.qty}</td>
+                <td class="p-3 text-center font-mono text-slate-600">${log.endingStock}</td>
+                <td class="p-3 text-xs text-slate-600">${escapeHtml(log.note)}</td>
+              </tr>
+            `;
+          }).join('');
     }
 
     async function submitManualStock() {
       const prodId = document.getElementById('inv-product-select').value;
       const type = document.getElementById('inv-type-select').value;
-      const qty = parseInt(document.getElementById('inv-qty-input').value);
+      const qty = parseInt(document.getElementById('inv-qty-input').value, 10);
       const note = document.getElementById('inv-note-input').value.trim() || (type === 'MASUK' ? 'Restock barang masuk' : 'Pengurangan stok manual');
 
       if (!qty || qty <= 0) {
-        alert("Masukkan jumlah barang yang valid (minimal 1).");
+        showToast("Masukkan jumlah barang yang valid (minimal 1).", "warning");
         return;
       }
 
@@ -1353,48 +1385,39 @@
       if (prodIndex === -1) return;
 
       if (type === 'KELUAR' && products[prodIndex].stock < qty) {
-        alert(`Stok saat ini (${products[prodIndex].stock}) tidak mencukupi untuk dikurangi ${qty}.`);
+        showToast(`Stok saat ini (${products[prodIndex].stock}) tidak mencukupi.`, "error");
         return;
       }
 
       const btnSave = document.getElementById('btn-save-stock');
       btnSave.disabled = true;
-      btnSave.innerText = "Menyimpan & Mengirim...";
+      btnSave.innerText = "Menyimpan...";
 
       const stokSebelumnya = products[prodIndex].stock;
-      if (type === 'MASUK') {
-        products[prodIndex].stock += qty;
-      } else {
-        products[prodIndex].stock -= qty;
-      }
-
+      products[prodIndex].stock = type === 'MASUK' ? stokSebelumnya + qty : stokSebelumnya - qty;
       const sisaStok = products[prodIndex].stock;
       const waktuMutasi = new Date().toLocaleString('id-ID');
 
       const logEntry = {
         time: waktuMutasi,
         productName: products[prodIndex].name,
-        type: type,
-        qty: qty,
+        type,
+        qty,
         endingStock: sisaStok,
-        note: note
+        note
       };
 
       inventoryLogs.unshift(logEntry);
       saveLocalCache();
 
-      // 1. Kirim ke Google Spreadsheet
       const sheetSuccess = await pushToSpreadsheet({
         action: "sync_transaction",
         updatedProducts: [{ id: prodId, stock: sisaStok }],
         newLogs: [logEntry]
       });
 
-      // 2. Pilih Webhook Discord berdasarkan jenis mutasi (MASUK vs KELUAR)
       const isMasuk = type === 'MASUK';
-      const targetWebhook = isMasuk 
-        ? STORE_CONFIG.discordMasukWebhookUrl 
-        : STORE_CONFIG.discordKeluarWebhookUrl;
+      const targetWebhook = isMasuk ? STORE_CONFIG.discordMasukWebhookUrl : STORE_CONFIG.discordKeluarWebhookUrl;
 
       const discordSuccess = await sendToDiscord({
         title: isMasuk ? `📥 LAPORAN BARANG MASUK (+${qty})` : `📤 LAPORAN BARANG KELUAR (-${qty})`,
@@ -1419,14 +1442,20 @@
       btnSave.disabled = false;
       btnSave.innerText = "Simpan Stok";
 
-      alert(
-        `✅ Mutasi stok (${isMasuk ? 'MASUK' : 'KELUAR'}) berhasil diproses!
-` +
-        `• Google Sheets: ${sheetSuccess ? 'Tersinkronisasi' : 'Gagal / Belum diatur'}
-` +
-        `• Discord ${isMasuk ? 'Barang Masuk' : 'Barang Keluar'}: ${discordSuccess ? 'Terkirim' : 'Gagal / Link Webhook Belum Diisi'}`
+      showToast(
+        `Mutasi ${type} selesai (Sheets: ${sheetSuccess ? 'OK' : 'Gagal'}, Discord: ${discordSuccess ? 'OK' : 'Gagal'})`,
+        sheetSuccess ? 'success' : 'warning'
       );
     }
+
+    // Shortcut keyboard ESC untuk menutup semua modal
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        toggleCart(false);
+        closeOrderReceiptModal();
+        closeAdminModal();
+      }
+    });
 
     // =========================================================================
     // 8. INISIALISASI AWAL & POLLING REALTIME
