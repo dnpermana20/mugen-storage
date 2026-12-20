@@ -1096,7 +1096,7 @@
       let lastDiscordError = "";
       let isProcessingCheckout = false;
       const pendingUserStatusLocks = new Map();
-      const pendingUserDataLocks = new Map(); // Mengunci seluruh field hasil edit akun
+      const pendingUserDataLocks = new Map();
       const processingOrderIds = new Set();
 
       function normalizeUserRole(rawRole) {
@@ -1879,7 +1879,6 @@
       function mergeRegisteredUsers(serverUsers) {
         if (!Array.isArray(serverUsers) || isModifyingUsers) return;
         const map = new Map();
-        // Prioritaskan userId sebagai key unik agar saat username diubah tidak terjadi duplikasi/revert
         const getKey = (u) => {
           const uid = String((u && u.userId) || "").trim();
           return uid || normalizeUsername(u && u.username);
@@ -1909,7 +1908,6 @@
           const local = map.get(key);
           const dataLock = (uid && pendingUserDataLocks.get(uid)) || (uname && pendingUserDataLocks.get(uname));
 
-          // Jika akun ini baru saja diedit & masih dalam masa kunci, pertahankan data lokal hasil edit
           if (dataLock && Date.now() < dataLock.until) {
             map.set(key, { ...dataLock.data });
             return;
@@ -2002,7 +2000,6 @@
         await runOptimistic({ label: "Mengirim seluruh katalog ke Sheets...", lockInventory: true, apply: () => {}, commit: () => pushToSpreadsheet({ action: "init_products", products }) });
       };
 
-      /* PERBAIKAN pushToSpreadsheet: Tampilkan error asli & tangani CORS/JSON dengan aman */
       async function pushToSpreadsheet(payloadObj) {
         const url = STORE_CONFIG.googleSheetWebAppUrl;
         if (!url || url.includes("GANTI_DENGAN")) {
@@ -2432,337 +2429,135 @@
           const pgRmLogs = getPaginatedSlice(filteredRmLogs, 'rmLogs');
           rmTable.innerHTML = filteredRmLogs.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">Tidak ada riwayat arus Bank Uang Merah.</td></tr>` : pgRmLogs.slice.map(log => {
             const isMasuk = log.type === 'MASUK';
-            return `<tr class="hover:bg-rose-50/40"><td class="p-3 text-xs text-slate-500">${escapeHtml(log.time)}</td><td class="p-3 text-center"><span class="${isMasuk ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'} px-2 py-0.5 rounded text-xs font-bold">${isMasuk ? 'MASUK' : 'KELUAR'}</span></td><td class="p-3 text-right font-bold ${isMasuk ? 'text-rose-700' : 'text-amber-700'}">${isMasuk ? '+' : '-'}${formatRupiah(log.amount)}</td><td class="p-3 text-right font-semibold text-slate-800">${formatRupiah(log.endingBalance)}</td><td class="p-3 text-xs font-medium">${escapeHtml(log.pj || '-')}</td><td class="p-3 text-xs text-slate-600">${escapeHtml(log.note)}</td></tr>`;
+            return `<tr class="hover:bg-rose-50/40"><td class="p-3 text-xs text-slate-500">${escapeHtml(log.time)}</td><td class="p-3 text-center"><span class="${isMasuk ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'} px-2 py-0.5 rounded text-xs font-bold">${isMasuk ? 'MASUK' : 'KELUAR'}</span></td><td class="p-3 text-right font-bold text-xs ${isMasuk ? 'text-rose-700' : 'text-amber-700'}">${isMasuk ? '+' : '-'}${formatRupiah(log.amount)}</td><td class="p-3 text-right font-bold text-xs text-slate-800">${formatRupiah(log.endingBalance || 0)}</td><td class="p-3 text-xs font-semibold">${escapeHtml(log.pj || '-')}</td><td class="p-3 text-xs text-slate-600">${escapeHtml(log.note || '-')}</td></tr>`;
           }).join('');
           renderPaginationControls('pag-rm-logs', 'rmLogs', pgRmLogs.totalItems, pgRmLogs.totalPages, pgRmLogs.currentPage, 'redMoney');
         }
       }
 
       _w.submitManualRedMoney = async function() {
-        const type = _d.getElementById('rm-type-select').value, amount = parseInt(_d.getElementById('rm-amount-input').value, 10), pj = _d.getElementById('rm-pj-select').value, note = _d.getElementById('rm-note-input').value.trim();
-        if (!amount || amount <= 0 || !note) { alert("Nominal & keterangan wajib diisi!"); return; }
-        const waktu = new Date().toLocaleString('id-ID'), prevSummary = { ...calculateRedMoneySummary() }; let entry = null, updatedSummary = null;
+        const type = _d.getElementById('rm-type-select').value, amount = parseInt(_d.getElementById('rm-amount-input').value, 10) || 0, pj = _d.getElementById('rm-pj-select').value, note = _d.getElementById('rm-note-input').value.trim();
+        if (amount <= 0 || !note) { alert("Nominal & keterangan wajib diisi!"); return; }
+        const prevSummary = { ...calculateRedMoneySummary() }; let redMoneyEntry = null, updatedSummary = null;
         await runOptimistic({
-          label: `Menyimpan mutasi Uang Merah...`,
-          apply: () => { updatedSummary = updateLocalRedMoneySummary(type, amount); entry = { time: waktu, type, amount, endingBalance: updatedSummary.balance, pj, note }; redMoneyLogs.unshift(entry); _d.getElementById('rm-amount-input').value = ''; _d.getElementById('rm-note-input').value = ''; },
-          commit: () => pushToSpreadsheet({ action: "add_red_money", newRedMoneyLogs: [entry], redMoneySummary: updatedSummary }),
-          onSuccess: async () => { await sendRedMoneyDiscordReport({ type, title: type === "MASUK" ? "UANG MERAH MASUK MANUAL" : "UANG MERAH KELUAR MANUAL", sourceCategory: "Mutasi Manual Bank Uang Merah", pj, amount, prevBalance: prevSummary.balance, newBalance: updatedSummary.balance, note }); }
+          label: `Mencatat mutasi Bank Uang Merah...`,
+          apply: () => { updatedSummary = updateLocalRedMoneySummary(type, amount); redMoneyEntry = { time: new Date().toLocaleString('id-ID'), type, amount, endingBalance: updatedSummary.balance, pj, note }; redMoneyLogs.unshift(redMoneyEntry); _d.getElementById('rm-amount-input').value = ''; _d.getElementById('rm-note-input').value = ''; },
+          commit: () => pushToSpreadsheet({ action: "add_red_money", newRedMoneyLogs: [redMoneyEntry], redMoneySummary: updatedSummary }),
+          onSuccess: async () => { await sendRedMoneyDiscordReport({ type, sourceCategory: "Mutasi Manual Bank Uang Merah", pj, amount, prevBalance: prevSummary.balance, newBalance: updatedSummary.balance, note }); }
         });
       };
 
-      /* TAB 4: KONFIRMASI PESANAN */
-      function renderAdminOrders() {
-        updatePendingOrderBadges();
-        const pendingContainer = _d.getElementById('admin-pending-orders-list'), processedTable = _d.getElementById('admin-processed-orders-table');
-        if (!pendingContainer || !processedTable) return;
-        const pendingOrders = sortNewestFirst(ordersQueue.filter(o => o.status === "MENUNGGU_KONFIRMASI"), o => o.orderTime, o => o.orderId);
-        const processedOrders = sortNewestFirst(ordersQueue.filter(o => o.status !== "MENUNGGU_KONFIRMASI"), o => o.confirmedAt || o.orderTime, o => o.orderId);
-        const confirmedCount = processedOrders.filter(o => o.status === "TERKONFIRMASI").length;
-        const cancelledCount = processedOrders.filter(o => o.status === "DIBATALKAN").length;
-
-        if (_d.getElementById('stat-orders-pending')) _d.getElementById('stat-orders-pending').innerText = pendingOrders.length;
-        if (_d.getElementById('stat-orders-confirmed')) _d.getElementById('stat-orders-confirmed').innerText = confirmedCount;
-        if (_d.getElementById('stat-orders-cancelled')) _d.getElementById('stat-orders-cancelled').innerText = cancelledCount;
-
-        pendingContainer.innerHTML = pendingOrders.length === 0 ? `<div class="text-center py-8 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-slate-400 text-xs">Tidak ada pesanan yang menunggu konfirmasi.</div>` : pendingOrders.map(ord => {
-          const items = normalizeOrderItems(ord);
-          const itemStr = items.length > 0 ? items.map(i => `${escapeHtml(i.name)} (${i.qty}x)`).join(', ') : '-';
-          const isBusy = processingOrderIds.has(ord.orderId);
-          return `<div class="bg-white border border-amber-200 rounded-xl p-4 shadow-xs flex flex-col md:flex-row justify-between gap-4">
-            <div class="space-y-1.5 min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-mono text-xs font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded">${escapeHtml(ord.orderId)}</span>
-                <span class="font-bold text-sm text-slate-800">${escapeHtml(ord.custName)}</span>
-                <span class="text-xs text-slate-500">(${escapeHtml(ord.custPhone || '-')})</span>
-                <span class="text-[11px] font-semibold bg-slate-800 text-white px-2 py-0.5 rounded">PJ: ${escapeHtml(ord.custPayment || '-')}</span>
-              </div>
-              <p class="text-xs text-slate-700 font-medium">${itemStr}</p>
-              <p class="text-[11px] text-slate-500"><i class="far fa-clock mr-1"></i>${escapeHtml(ord.orderTime || '-')}${ord.custNote && ord.custNote !== '-' ? ` • <span class="text-amber-700 italic">"${escapeHtml(ord.custNote)}"</span>` : ''}</p>
-            </div>
-            <div class="flex flex-wrap md:flex-col items-center md:items-end justify-between gap-2 shrink-0">
-              <p class="text-base font-bold text-amber-600">${formatRupiah(ord.grandTotal || 0)}</p>
-              <div class="flex items-center gap-1.5">
-                <button ${isBusy ? 'disabled' : ''} onclick="viewOrderDetailAdmin('${escapeHtml(ord.orderId)}')" title="Lihat Struk" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition disabled:opacity-50"><i class="fas fa-eye"></i></button>
-                <button ${isBusy ? 'disabled' : ''} onclick="adminRejectOrder('${escapeHtml(ord.orderId)}')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition disabled:opacity-50">Tolak</button>
-                <button ${isBusy ? 'disabled' : ''} onclick="adminConfirmOrder('${escapeHtml(ord.orderId)}')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition disabled:opacity-50 flex items-center gap-1">${isBusy ? '<i class="fas fa-spinner fa-spin"></i> Proses...' : '<i class="fas fa-check"></i> Konfirmasi &amp; Masuk Kas'}</button>
-              </div>
-            </div>
-          </div>`;
-        }).join('');
-
-        const statusFilterEl = _d.getElementById('status-filter-orders');
-        const statusFilter = statusFilterEl ? statusFilterEl.value : 'ALL';
-        const statusFiltered = statusFilter === 'ALL' ? processedOrders : processedOrders.filter(o => o.status === statusFilter);
-        const filteredOrders = filterHistoryList(statusFiltered, 'orders', o => `${o.orderId} ${o.custName} ${o.custPhone || ''} ${o.custPayment} ${o.status} ${normalizeOrderItems(o).map(i => i.name).join(' ')}`, o => o.confirmedAt || o.orderTime);
-        const pgOrders = getPaginatedSlice(filteredOrders, 'orders');
-
-        processedTable.innerHTML = filteredOrders.length === 0 ? `<tr><td colspan="7" class="p-6 text-center text-xs text-slate-400">Belum ada riwayat konfirmasi pesanan.</td></tr>` : pgOrders.slice.map(ord => {
-          const isConfirmed = ord.status === "TERKONFIRMASI";
-          const items = normalizeOrderItems(ord);
-          const itemStr = items.length > 0 ? items.map(i => `${escapeHtml(i.name)} (${i.qty}x)`).join(', ') : '-';
-          return `<tr class="hover:bg-slate-50">
-            <td class="p-3 font-mono text-xs font-bold">${escapeHtml(ord.orderId)}</td>
-            <td class="p-3 text-xs"><p class="font-bold text-slate-800">${escapeHtml(ord.custName)}</p><p class="text-[11px] text-slate-500 line-clamp-1">${itemStr}</p></td>
-            <td class="p-3 text-xs font-medium text-slate-700">${escapeHtml(ord.custPayment || '-')}</td>
-            <td class="p-3 text-right text-xs font-bold text-slate-800">${formatRupiah(ord.grandTotal || 0)}</td>
-            <td class="p-3 text-center"><span class="${isConfirmed ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'} px-2 py-0.5 rounded text-[11px] font-bold">${isConfirmed ? 'TERKONFIRMASI' : 'DIBATALKAN'}</span></td>
-            <td class="p-3 text-xs text-slate-500">${escapeHtml(ord.confirmedAt || ord.orderTime || '-')}</td>
-            <td class="p-3 text-center"><button onclick="viewOrderDetailAdmin('${escapeHtml(ord.orderId)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition"><i class="fas fa-receipt mr-1"></i>Struk</button></td>
-          </tr>`;
-        }).join('');
-        renderPaginationControls('pag-orders', 'orders', pgOrders.totalItems, pgOrders.totalPages, pgOrders.currentPage, 'orders');
-      }
-
-      _w.adminConfirmOrder = async function(orderId) {
-        if (processingOrderIds.has(orderId)) return;
-        const idx = ordersQueue.findIndex(o => o.orderId === orderId); if (idx === -1) return; const ord = ordersQueue[idx];
-        if (ord.status !== "MENUNGGU_KONFIRMASI") { showToast("Pesanan ini sudah diproses.", "info"); return; }
-        if (!confirm(`Konfirmasi pesanan ${ord.orderId} (${ord.custName})?\nTotal ${formatRupiah(ord.grandTotal)} akan masuk ke Kas Utama.`)) return;
-
-        processingOrderIds.add(orderId);
-        renderAdminOrders();
-
-        const confirmTime = new Date().toLocaleString('id-ID'), prevSummary = { ...calculateFinanceSummary() };
-        let financeEntry = null, updatedSummary = null;
-        try {
-          await runOptimistic({
-            label: `Mengonfirmasi ${ord.orderId}...`,
-            apply: () => {
-              updatedSummary = updateLocalFinanceSummary("MASUK", ord.grandTotal);
-              financeEntry = { time: confirmTime, type: "MASUK", amount: Number(ord.grandTotal) || 0, endingBalance: updatedSummary.balance, pj: ord.custPayment || "ADMIN", note: `Pesanan Terkonfirmasi (${ord.orderId}) - ${ord.custName}` };
-              financeLogs.unshift(financeEntry);
-              ordersQueue[idx] = { ...ord, status: "TERKONFIRMASI", confirmedAt: confirmTime };
-              if (lastCompletedOrder && lastCompletedOrder.orderId === ord.orderId) lastCompletedOrder = { ...ordersQueue[idx] };
-            },
-            commit: () => pushToSpreadsheet({ action: "confirm_order", orderId: ord.orderId, status: "TERKONFIRMASI", confirmedAt: confirmTime, newFinanceLogs: [financeEntry], financeSummary: updatedSummary, orders: ordersQueue }),
-            onSuccess: async () => { await sendOrderConfirmationDiscordReport({ orderObj: ordersQueue[idx], prevBalance: prevSummary.balance, newBalance: updatedSummary.balance, confirmTime }); }
-          });
-        } finally {
-          processingOrderIds.delete(orderId);
-          renderAdminOrders();
-        }
-      };
-
-      _w.adminRejectOrder = async function(orderId) {
-        if (processingOrderIds.has(orderId)) return;
-        const idx = ordersQueue.findIndex(o => o.orderId === orderId); if (idx === -1) return; const ord = ordersQueue[idx];
-        if (ord.status !== "MENUNGGU_KONFIRMASI") { showToast("Pesanan ini sudah diproses.", "info"); return; }
-        const reason = prompt(`Alasan penolakan pesanan ${ord.orderId} (${ord.custName}):`, "Ditolak Admin"); if (reason === null) return;
-        const cleanReason = reason.trim() || "Ditolak Admin", cancelTime = new Date().toLocaleString('id-ID');
-
-        processingOrderIds.add(orderId);
-        renderAdminOrders();
-
-        let updatedProductsPayload = [], newLogsPayload = [];
-        try {
-          await runOptimistic({
-            label: `Menolak & mengembalikan stok ${ord.orderId}...`, lockInventory: true,
-            apply: () => {
-              const restored = restoreStockFromOrder(ord, `BATAL PESANAN ADMIN`, cancelTime);
-              updatedProductsPayload = restored.updatedProductsPayload;
-              newLogsPayload = restored.newLogsPayload;
-              ordersQueue[idx] = { ...ord, status: "DIBATALKAN", confirmedAt: cancelTime, cancelReason: cleanReason };
-              if (lastCompletedOrder && lastCompletedOrder.orderId === ord.orderId) lastCompletedOrder = { ...ordersQueue[idx] };
-            },
-            commit: () => pushToSpreadsheet({ action: "cancel_order", orderId: ord.orderId, status: "DIBATALKAN", cancelReason: cleanReason, confirmedAt: cancelTime, updatedProducts: updatedProductsPayload, products, newLogs: newLogsPayload, orders: ordersQueue }),
-            onSuccess: async () => {
-              const returnedSummary = newLogsPayload.length > 0 ? newLogsPayload.map(l => `${l.productName} (+${l.qty})`).join(", ") : "Tidak ada stok katalog yg terpotong";
-              await sendToDiscord({
-                title: `PESANAN DITOLAK ADMIN (${ord.orderId})`,
-                color: 15548997,
-                fields: [
-                  { name: "Pemesan", value: `**${ord.custName}** (${ord.custPhone || "-"})`, inline: true },
-                  { name: "PJ Brangkas", value: ord.custPayment || "-", inline: true },
-                  { name: "Alasan", value: cleanReason, inline: false },
-                  { name: "Stok Dikembalikan", value: returnedSummary, inline: false }
-                ]
-              }, "cancel");
-            }
-          });
-        } finally {
-          processingOrderIds.delete(orderId);
-          renderAdminOrders();
-        }
-      };
-
-      /* KEUANGAN UTAMA */
-      function renderFinanceData() {
-        populateAllPjDropdowns();
-        const summary = calculateFinanceSummary();
-        if (_d.getElementById('fin-total-in')) _d.getElementById('fin-total-in').innerText = formatRupiah(summary.totalIn);
-        if (_d.getElementById('fin-total-out')) _d.getElementById('fin-total-out').innerText = formatRupiah(summary.totalOut);
-        if (_d.getElementById('fin-balance')) _d.getElementById('fin-balance').innerText = formatRupiah(summary.balance);
-        if (_d.getElementById('fin-tx-count')) _d.getElementById('fin-tx-count').innerText = `${financeLogs.length} Transaksi`;
-        const finTable = _d.getElementById('admin-finance-table'); if (!finTable) return;
-        const sortedFin = sortNewestFirst(financeLogs, l => l.time, l => `${l.type}-${l.amount}`);
-        const filteredFin = filterHistoryList(sortedFin, 'finance', l => `${l.type} ${l.pj} ${l.note} ${l.amount}`, l => l.time);
-        const pgFin = getPaginatedSlice(filteredFin, 'finance');
-        finTable.innerHTML = filteredFin.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">Tidak ada transaksi kas.</td></tr>` : pgFin.slice.map(log => {
-          const isMasuk = log.type === 'MASUK';
-          return `<tr class="hover:bg-slate-50"><td class="p-3 text-xs text-slate-500">${escapeHtml(log.time)}</td><td class="p-3 text-center"><span class="${isMasuk ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'} px-2 py-0.5 rounded text-xs font-bold">${isMasuk ? 'MASUK' : 'KELUAR'}</span></td><td class="p-3 text-right font-bold ${isMasuk ? 'text-emerald-600' : 'text-rose-600'}">${isMasuk ? '+' : '-'}${formatRupiah(log.amount)}</td><td class="p-3 text-right font-semibold text-slate-800">${formatRupiah(log.endingBalance)}</td><td class="p-3 text-xs font-medium">${escapeHtml(log.pj || '-')}</td><td class="p-3 text-xs text-slate-600">${escapeHtml(log.note)}</td></tr>`;
-        }).join('');
-        renderPaginationControls('pag-finance', 'finance', pgFin.totalItems, pgFin.totalPages, pgFin.currentPage, 'finance');
-      }
-
-      _w.submitManualFinance = async function() {
-        const type = _d.getElementById('fin-type-select').value, amount = parseInt(_d.getElementById('fin-amount-input').value, 10), pj = _d.getElementById('fin-pj-select').value, note = _d.getElementById('fin-note-input').value.trim();
-        if (!amount || amount <= 0 || !note) { alert("Nominal & keterangan wajib diisi!"); return; }
-        const waktu = new Date().toLocaleString('id-ID'), prevSummary = { ...calculateFinanceSummary() }; let entry = null, updatedSummary = null;
-        await runOptimistic({
-          label: `Menyimpan mutasi Kas Utama...`,
-          apply: () => { updatedSummary = updateLocalFinanceSummary(type, amount); entry = { time: waktu, type, amount, endingBalance: updatedSummary.balance, pj, note }; financeLogs.unshift(entry); _d.getElementById('fin-amount-input').value = ''; _d.getElementById('fin-note-input').value = ''; },
-          commit: () => pushToSpreadsheet({ action: "add_finance", newFinanceLogs: [entry], financeSummary: updatedSummary }),
-          onSuccess: async () => { await sendFinanceDiscordReport({ type, title: type === "MASUK" ? "KAS UTAMA MASUK MANUAL" : "KAS UTAMA KELUAR MANUAL", sourceCategory: "Mutasi Manual Kas Utama", pj, amount, prevBalance: prevSummary.balance, newBalance: updatedSummary.balance, note }); }
-        });
-      };
-
-      /* KATALOG & KERANJANG (TEME DARK AMBER AMERICAN MC) */
+      /* KATALOG & KERANJANG */
       function renderCategoryButtons() {
-        const categories = [...new Set(products.map(p => p.category || "Lainnya"))];
-        if (!currentCategory || !categories.includes(currentCategory)) currentCategory = categories[0] || "";
-        const container = _d.getElementById('category-filters');
-        if (!container) return;
-        container.innerHTML = categories.map(cat => {
-          const isActive = cat === currentCategory;
-          const activeClasses = isActive
-            ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-zinc-950 border-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.35)] font-bold'
-            : 'bg-zinc-900/90 text-zinc-300 border-zinc-700/80 hover:border-amber-500/50 hover:text-amber-300 font-semibold';
-          return `<button onclick="filterCategory('${escapeHtml(cat)}')" class="whitespace-nowrap px-4 py-2 rounded-lg text-xs sm:text-sm uppercase tracking-wider font-mc border transition ${activeClasses}">${escapeHtml(cat)}</button>`;
-        }).join('');
+        const container = _d.getElementById('category-filters'), categories = [...new Set(products.map(p => String(p.category || 'Lainnya').trim()).filter(Boolean))];
+        if (!categories.length) { container.innerHTML = ""; return; }
+        if (!currentCategory || !categories.includes(currentCategory)) currentCategory = categories[0];
+        container.innerHTML = categories.map(cat => `<button onclick="setCategory('${cat.replace(/'/g, "\\'")}')" class="font-mc uppercase tracking-wider whitespace-nowrap px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition ${currentCategory === cat ? 'bg-amber-500 text-zinc-950 border-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.3)]' : 'bg-zinc-900/90 text-zinc-300 border-zinc-700/80 hover:border-amber-500/60 hover:text-amber-400'}">${escapeHtml(cat)}</button>`).join('');
       }
-
-      _w.filterCategory = function(cat) { currentCategory = cat; renderCategoryButtons(); renderProducts(); };
+      _w.setCategory = function(cat) { currentCategory = cat; renderCategoryButtons(); renderProducts(); };
 
       function renderProducts() {
-        const grid = _d.getElementById('product-grid'); if (!grid) return;
-        const filtered = products.filter(p => p.category === currentCategory);
-        grid.innerHTML = filtered.length === 0 ? `<div class="col-span-full text-center py-12 text-zinc-500 font-medium">Tidak ada produk di kategori ini.</div>` : filtered.map(prod => {
-          const isOutOfStock = prod.stock <= 0, isLowStock = prod.stock > 0 && prod.stock <= 5;
-          return `<div class="mc-card rounded-2xl overflow-hidden flex flex-col">
-            <div class="relative h-48 bg-[#1b1f2a] overflow-hidden border-b border-zinc-800/80">
-              <img src="${escapeHtml(prod.image)}" alt="${escapeHtml(prod.name)}" class="w-full h-full object-cover ${isOutOfStock ? 'grayscale opacity-40' : 'hover:scale-105 transition duration-500'}" />
-              <div class="absolute inset-0 bg-gradient-to-t from-[#101218] via-transparent to-transparent opacity-75"></div>
-              <span class="absolute top-3 left-3 bg-zinc-950/85 border border-amber-500/35 text-amber-400 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md backdrop-blur-xs">${escapeHtml(prod.category)}</span>
-              <span class="absolute bottom-3 right-3 text-[11px] font-bold px-2.5 py-1 rounded-md backdrop-blur-xs ${isOutOfStock ? 'bg-red-600/90 text-white border border-red-400/50' : isLowStock ? 'bg-amber-500 text-zinc-950' : 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40'}">${isOutOfStock ? 'STOK HABIS' : `STOK: ${prod.stock}`}</span>
-            </div>
-            <div class="p-4 flex flex-col flex-grow">
-              <h3 class="font-mc uppercase tracking-wide text-white font-bold text-lg line-clamp-1">${escapeHtml(prod.name)}</h3>
-              <p class="text-xs text-zinc-400 mt-1 line-clamp-2 flex-grow leading-relaxed">${escapeHtml(prod.desc || '-')}</p>
-              <div class="mt-4 pt-3.5 border-t border-zinc-800/90 flex justify-between items-center gap-2">
-                <div>
-                  <span class="block text-[9px] uppercase tracking-widest text-zinc-500 font-bold">Harga</span>
-                  <span class="font-mc text-xl font-bold text-amber-400 tracking-wide">${formatRupiah(prod.price)}</span>
-                </div>
-                <button onclick="addToCart('${escapeHtml(prod.id)}')" ${isOutOfStock ? 'disabled' : ''} class="px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 ${isOutOfStock ? 'bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed' : 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-zinc-950 shadow-[0_4px_15px_rgba(245,158,11,0.2)]'}">
-                  <i class="fas ${isOutOfStock ? 'fa-ban' : 'fa-cart-plus'}"></i> ${isOutOfStock ? 'Habis' : 'Tambah'}
-                </button>
-              </div>
-            </div>
-          </div>`;
+        const grid = _d.getElementById('product-grid'), filtered = currentCategory ? products.filter(p => String(p.category || '').trim() === currentCategory) : products;
+        if (!filtered.length) { grid.innerHTML = `<div class="col-span-full text-center py-12 text-zinc-500 bg-zinc-900/50 border border-dashed border-zinc-800 rounded-2xl">Belum ada barang di kategori ini.</div>`; return; }
+        grid.innerHTML = filtered.map(prod => {
+          const isOut = prod.stock <= 0, badgeClass = isOut ? 'bg-red-950/90 text-red-300 border border-red-500/50' : (prod.stock <= 5 ? 'bg-amber-950/90 text-amber-300 border border-amber-500/50' : 'bg-emerald-950/90 text-emerald-300 border border-emerald-500/40');
+          return `<div class="mc-card rounded-2xl overflow-hidden flex flex-col"><div class="relative h-48 bg-zinc-950 overflow-hidden border-b border-zinc-800/80"><img src="${escapeHtml(prod.image)}" alt="${escapeHtml(prod.name)}" class="w-full h-full object-cover ${isOut ? 'grayscale opacity-45' : 'hover:scale-105 transition duration-500'}" /><span class="absolute top-2.5 left-2.5 bg-zinc-950/85 backdrop-blur-xs text-amber-400 border border-amber-500/30 text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-md">${escapeHtml(prod.category)}</span><span class="absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md ${badgeClass}">${isOut ? 'STOK HABIS' : `STOK: ${prod.stock}`}</span></div><div class="p-4 flex flex-col flex-grow"><h3 class="font-mc uppercase tracking-wide text-lg font-bold text-white leading-tight">${escapeHtml(prod.name)}</h3><p class="text-xs text-zinc-400 mt-1 line-clamp-2 flex-grow">${escapeHtml(prod.desc)}</p><div class="mt-4 pt-3 border-t border-zinc-800 flex items-center justify-between gap-2"><div><span class="block text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Harga Satuan</span><span class="font-mc text-xl font-bold text-amber-400 tracking-wide">${formatRupiah(prod.price)}</span></div><button onclick="addToCart('${escapeHtml(prod.id)}')" ${isOut ? 'disabled' : ''} class="px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 ${isOut ? 'bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed' : 'bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-[0_0_12px_rgba(245,158,11,0.2)]'}"><i class="fas fa-cart-plus"></i> ${isOut ? 'Habis' : 'Tambah'}</button></div></div></div>`;
         }).join('');
       }
 
       _w.addToCart = function(productId) {
-        const prod = products.find(p => p.id === productId); if (!prod || prod.stock <= 0) return;
+        const product = products.find(p => p.id === productId); if (!product || product.stock <= 0) return;
         const existing = cart.find(item => item.id === productId);
-        if (existing) { if (existing.qty >= prod.stock) { alert(`Stok maksimal ${prod.name} tersisa ${prod.stock} pcs.`); return; } existing.qty += 1; } else cart.push({ ...prod, qty: 1 });
-        updateCartBadge(); renderCartItems();
+        if (existing) { if (existing.qty >= product.stock) { alert(`Maksimal stok untuk "${product.name}" adalah ${product.stock} pcs.`); return; } existing.qty += 1; } else cart.push({ ...product, qty: 1 });
+        updateCartBadge(); renderCart(); toggleCart(true);
       };
 
-      _w.changeCartQty = function(productId, delta) {
-        const idx = cart.findIndex(item => item.id === productId); if (idx === -1) return; const prod = products.find(p => p.id === productId);
-        const newQty = cart[idx].qty + delta; if (newQty <= 0) cart.splice(idx, 1); else if (prod && newQty > prod.stock) { alert(`Stok maksimal ${prod.name} tersisa ${prod.stock} pcs.`); return; } else cart[idx].qty = newQty;
-        updateCartBadge(); renderCartItems();
+      _w.updateCartQty = function(productId, delta) {
+        const itemIndex = cart.findIndex(item => item.id === productId); if (itemIndex === -1) return;
+        const product = products.find(p => p.id === productId), newQty = cart[itemIndex].qty + delta;
+        if (newQty <= 0) cart.splice(itemIndex, 1); else if (newQty > product.stock) { alert(`Sisa stok hanya ${product.stock} pcs.`); return; } else cart[itemIndex].qty = newQty;
+        updateCartBadge(); renderCart();
       };
 
       function updateCartBadge() { _d.getElementById('cart-badge').innerText = cart.reduce((sum, item) => sum + item.qty, 0); }
 
-      _w.toggleCart = function(show) {
-        const modal = _d.getElementById('cart-modal');
-        if (show) { populateAllPjDropdowns(); renderCartItems(); modal.classList.remove('hidden'); modal.classList.add('flex'); } else { modal.classList.add('hidden'); modal.classList.remove('flex'); }
-      };
-
-      function renderCartItems() {
-        const container = _d.getElementById('cart-items'), formContainer = _d.getElementById('checkout-form-container'), totalEl = _d.getElementById('cart-total'), btnCheckout = _d.getElementById('btn-checkout');
-        if (cart.length === 0) { container.innerHTML = `<div class="text-center py-12 text-slate-400"><i class="fas fa-shopping-basket text-4xl mb-3 opacity-40"></i><p class="text-sm font-medium">Keranjang masih kosong</p></div>`; formContainer.classList.add('hidden'); totalEl.innerText = "Rp 0"; btnCheckout.disabled = true; return; }
+      function renderCart() {
+        const container = _d.getElementById('cart-items'), formContainer = _d.getElementById('checkout-form-container'), checkoutBtn = _d.getElementById('btn-checkout'), totalEl = _d.getElementById('cart-total');
+        if (cart.length === 0) { container.innerHTML = `<div class="text-center py-12 text-slate-400"><i class="fas fa-shopping-basket text-4xl mb-3 text-slate-300"></i><p class="text-sm font-medium">Keranjang belanja masih kosong.</p></div>`; formContainer.classList.add('hidden'); checkoutBtn.disabled = true; totalEl.innerText = "Rp 0"; return; }
+        formContainer.classList.remove('hidden'); checkoutBtn.disabled = false; populateAllPjDropdowns();
+        if (currentUser) { const cName = _d.getElementById('cust-name'), cPhone = _d.getElementById('cust-phone'); if (cName && !cName.value) cName.value = currentUser.fullName || ''; if (cPhone && !cPhone.value) cPhone.value = currentUser.phone || ''; }
         let grandTotal = 0;
         container.innerHTML = cart.map(item => {
           const subtotal = item.price * item.qty; grandTotal += subtotal;
-          return `<div class="flex items-center gap-2.5 bg-slate-50 p-2.5 sm:p-3 rounded-xl border border-slate-200">
-            <img src="${escapeHtml(item.image)}" class="w-12 h-12 sm:w-14 sm:h-14 rounded-lg object-cover shrink-0" />
-            <div class="flex-grow min-w-0">
-              <h5 class="text-xs sm:text-sm font-bold text-slate-800 truncate">${escapeHtml(item.name)}</h5>
-              <p class="text-[11px] sm:text-xs font-semibold text-amber-600">${formatRupiah(item.price)}</p>
-              <div class="flex items-center gap-2 mt-1.5">
-                <button onclick="changeCartQty('${escapeHtml(item.id)}', -1)" class="w-6 h-6 rounded-md bg-white border border-slate-300 text-xs font-bold flex items-center justify-center">-</button>
-                <span class="text-xs font-bold w-6 text-center">${item.qty}</span>
-                <button onclick="changeCartQty('${escapeHtml(item.id)}', 1)" class="w-6 h-6 rounded-md bg-white border border-slate-300 text-xs font-bold flex items-center justify-center">+</button>
-              </div>
-            </div>
-            <div class="text-right shrink-0">
-              <p class="text-xs font-bold text-slate-800">${formatRupiah(subtotal)}</p>
-              <button onclick="changeCartQty('${escapeHtml(item.id)}', -999)" class="text-[11px] text-rose-500 hover:underline mt-1">Hapus</button>
-            </div>
-          </div>`;
+          return `<div class="flex gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 items-center"><img src="${escapeHtml(item.image)}" class="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0" /><div class="flex-grow min-w-0"><h4 class="font-bold text-sm text-slate-800 truncate">${escapeHtml(item.name)}</h4><p class="text-xs font-semibold text-amber-600">${formatRupiah(item.price)} x ${item.qty} = ${formatRupiah(subtotal)}</p></div><div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg p-1 shrink-0"><button onclick="updateCartQty('${escapeHtml(item.id)}', -1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-xs font-bold">-</button><span class="w-6 text-center text-xs font-bold">${item.qty}</span><button onclick="updateCartQty('${escapeHtml(item.id)}', 1)" class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 text-xs font-bold">+</button></div></div>`;
         }).join('');
-        formContainer.classList.remove('hidden'); totalEl.innerText = formatRupiah(grandTotal); btnCheckout.disabled = isProcessingCheckout;
+        totalEl.innerText = formatRupiah(grandTotal);
       }
+
+      _w.toggleCart = function(show) {
+        const modal = _d.getElementById('cart-modal');
+        if (show) { renderCart(); modal.classList.remove('hidden'); modal.classList.add('flex'); _d.body.classList.add('overflow-hidden'); }
+        else { modal.classList.add('hidden'); modal.classList.remove('flex'); _d.body.classList.remove('overflow-hidden'); }
+      };
 
       /* CHECKOUT */
       _w.processCheckout = async function() {
         if (isProcessingCheckout) return;
         const custName = _d.getElementById('cust-name').value.trim(), custPhone = _d.getElementById('cust-phone').value.trim(), custPayment = _d.getElementById('cust-payment').value, custNote = _d.getElementById('cust-note').value.trim() || "-";
-        if (!custName || !custPhone) { alert("Nama Pemesan & No IC wajib diisi!"); return; }
-        if (cart.length === 0) return;
-
+        if (!custName || !custPhone) { alert("Mohon lengkapi Nama dan No IC."); return; }
         isProcessingCheckout = true;
-        const btnCheckout = _d.getElementById('btn-checkout');
-        if (btnCheckout) {
-          btnCheckout.disabled = true;
-          btnCheckout.innerHTML = `<i class="fas fa-spinner fa-spin text-base"></i> <span>Memproses Pesanan...</span>`;
-        }
-
-        const orderId = "ORD-" + Math.floor(100000 + Math.random() * 900000), orderTime = new Date().toLocaleString('id-ID'), grandTotal = cart.reduce((s, i) => s + (i.price * i.qty), 0), checkoutItems = cart.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty }));
-        const updatedProductsPayload = [], newLogsPayload = [];
-        const newOrderObj = { orderId, orderTime, buyerUsername: currentUser ? normalizeUsername(currentUser.username) : "", custName, custPhone, custPayment, custNote, grandTotal, items: checkoutItems, status: "MENUNGGU_KONFIRMASI", confirmedAt: "", cancelReason: "" };
-
+        const btn = _d.getElementById('btn-checkout');
+        if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> Memproses...`; }
         try {
+          const orderId = "ORD-" + Math.floor(100000 + Math.random() * 900000), orderTime = new Date().toLocaleString('id-ID'), grandTotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+          const purchasedItems = cart.map(item => ({ id: item.id, name: item.name, qty: item.qty, price: item.price, subtotal: item.price * item.qty }));
+          const newOrderObj = { orderId, orderTime, userId: currentUser ? currentUser.userId : "", username: currentUser ? currentUser.username : "", custName, custPhone, custPayment, custNote, grandTotal, status: "MENUNGGU_KONFIRMASI", items: purchasedItems };
+          const updatedProductsPayload = [], newLogsPayload = [];
           await runOptimistic({
-            label: `Mengirim pesanan ${orderId}...`, lockInventory: true,
+            label: `Membuat pesanan ${orderId}...`, lockInventory: true,
             apply: () => {
-              checkoutItems.forEach(cartItem => {
-                const idx = products.findIndex(p => p.id === cartItem.id);
-                if (idx !== -1) {
-                  products[idx].stock = Math.max(0, products[idx].stock - cartItem.qty);
-                  updatedProductsPayload.push({ id: products[idx].id, stock: products[idx].stock });
-                  const logEntry = { time: orderTime, productName: products[idx].name, type: "KELUAR", qty: cartItem.qty, endingStock: products[idx].stock, note: `Order ${orderId} - ${custName}` };
+              cart.forEach(cartItem => {
+                const pIdx = products.findIndex(p => p.id === cartItem.id);
+                if (pIdx !== -1) {
+                  products[pIdx].stock = Math.max(0, products[pIdx].stock - cartItem.qty);
+                  updatedProductsPayload.push({ id: products[pIdx].id, stock: products[pIdx].stock });
+                  const logEntry = { time: orderTime, productName: products[pIdx].name, type: "KELUAR", qty: cartItem.qty, endingStock: products[pIdx].stock, note: `Pesanan ${orderId} - ${custName} (Menunggu ACC)` };
                   inventoryLogs.unshift(logEntry); newLogsPayload.push(logEntry);
                 }
               });
-              ordersQueue.unshift(newOrderObj); lastCompletedOrder = { ...newOrderObj }; cart = []; toggleCart(false); openLastOrderModal();
+              ordersQueue.unshift(newOrderObj); lastCompletedOrder = newOrderObj;
+              cart = []; _d.getElementById('cust-name').value = ''; _d.getElementById('cust-phone').value = ''; _d.getElementById('cust-note').value = '';
+              toggleCart(false); openLastOrderModal();
             },
-            commit: () => pushToSpreadsheet({ action: "checkout", updatedProducts: updatedProductsPayload, products, newLogs: newLogsPayload, newOrder: newOrderObj, orders: ordersQueue }),
-            onSuccess: async () => { await sendToDiscord({ title: `PESANAN BARU MASUK (${orderId})`, color: 15105570, fields: [{ name: "Pemesan", value: `**${custName}** (${custPhone})`, inline: true }, { name: "PJ Brangkas", value: custPayment, inline: true }, { name: "Total", value: `**${formatRupiah(grandTotal)}**`, inline: true }, { name: "Rincian", value: checkoutItems.map(i => `• ${i.name} (${i.qty}x)`).join("\n"), inline: false }, { name: "Catatan", value: custNote, inline: false }] }, "order"); }
+            commit: () => pushToSpreadsheet({ action: "checkout", orderId, newOrder: newOrderObj, updatedProducts: updatedProductsPayload, products, newLogs: newLogsPayload }),
+            onSuccess: async () => {
+              const itemsText = purchasedItems.map(i => `• **${i.name}** (${i.qty}x @ ${formatRupiah(i.price)}) = ${formatRupiah(i.subtotal)}`).join("\n");
+              await sendToDiscord({ title: `PESANAN BARU — MENUNGGU ACC (${orderId})`, color: 16098851, fields: [{ name: "Pemesan", value: `${custName} (${custPhone})`, inline: true }, { name: "PJ Brangkas", value: custPayment, inline: true }, { name: "Tagihan", value: `**${formatRupiah(grandTotal)}**`, inline: true }, { name: "Rincian Barang", value: itemsText, inline: false }, { name: "Catatan", value: custNote, inline: false }] }, "order");
+            }
           });
         } finally {
           isProcessingCheckout = false;
-          if (btnCheckout) {
-            btnCheckout.disabled = cart.length === 0;
-            btnCheckout.innerHTML = `<i class="fab fa-discord text-lg"></i> <span>Checkout &amp; Cetak Struk</span>`;
-          }
+          if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fab fa-discord text-lg"></i> <span>Checkout &amp; Cetak Struk</span>`; }
         }
       };
 
-      /* STRUK & BATAL PESANAN */
+      /* STRUK & PEMBATALAN PESANAN */
       _w.openLastOrderModal = function() {
         if (!lastCompletedOrder) return;
-        const matched = ordersQueue.find(o => o.orderId === lastCompletedOrder.orderId); if (matched) lastCompletedOrder = { ...matched };
-        const header = _d.getElementById('receipt-header'), icon = _d.getElementById('receipt-icon'), title = _d.getElementById('receipt-title'), badge = _d.getElementById('receipt-status-badge'), cancelSec = _d.getElementById('cancel-order-section'), pendingBanner = _d.getElementById('pending-admin-banner');
-        _d.getElementById('receipt-order-id').innerText = lastCompletedOrder.orderId; _d.getElementById('receipt-cust').innerText = `${lastCompletedOrder.custName} (${lastCompletedOrder.custPhone})`; _d.getElementById('receipt-pj').innerText = lastCompletedOrder.custPayment; _d.getElementById('receipt-time').innerText = lastCompletedOrder.orderTime; _d.getElementById('receipt-total').innerText = formatRupiah(lastCompletedOrder.grandTotal);
-        _d.getElementById('receipt-items-list').innerHTML = normalizeOrderItems(lastCompletedOrder).map(i => `<div class="flex justify-between text-xs"><span>${escapeHtml(i.name)} (${i.qty}x)</span><span class="font-bold">${formatRupiah(i.price * i.qty)}</span></div>`).join('');
-        if (lastCompletedOrder.status === "TERKONFIRMASI") { header.className = "p-5 bg-emerald-600 text-white flex justify-between items-center"; icon.className = "fas fa-check-circle text-2xl"; title.innerText = "Pesanan Terkonfirmasi"; badge.innerText = "TERKONFIRMASI"; badge.className = "font-bold text-emerald-600"; cancelSec.classList.add('hidden'); pendingBanner.classList.add('hidden'); }
-        else if (lastCompletedOrder.status === "DIBATALKAN") { header.className = "p-5 bg-rose-600 text-white flex justify-between items-center"; icon.className = "fas fa-ban text-2xl"; title.innerText = "Pesanan Dibatalkan"; badge.innerText = "DIBATALKAN"; badge.className = "font-bold text-rose-600"; cancelSec.classList.add('hidden'); pendingBanner.classList.add('hidden'); }
-        else { header.className = "p-5 bg-amber-600 text-white flex justify-between items-center"; icon.className = "fas fa-hourglass-half text-2xl"; title.innerText = "Menunggu Konfirmasi Admin..."; badge.innerText = "MENUNGGU KONFIRMASI ADMIN"; badge.className = "font-bold text-amber-600"; cancelSec.classList.remove('hidden'); pendingBanner.classList.remove('hidden'); }
+        const matched = ordersQueue.find(o => o.orderId === lastCompletedOrder.orderId);
+        if (matched) lastCompletedOrder = { ...matched };
+        const isCancelled = lastCompletedOrder.status === "DIBATALKAN", isConfirmed = lastCompletedOrder.status === "TERKONFIRMASI";
+        const header = _d.getElementById('receipt-header'), icon = _d.getElementById('receipt-icon'), title = _d.getElementById('receipt-title'), badge = _d.getElementById('receipt-status-badge'), cancelSec = _d.getElementById('cancel-order-section'), pendingBanner = _d.getElementById('pending-admin-banner'), totalLabel = _d.getElementById('receipt-total-label');
+        _d.getElementById('receipt-order-id').innerText = lastCompletedOrder.orderId;
+        _d.getElementById('receipt-cust').innerText = `${lastCompletedOrder.custName} (${lastCompletedOrder.custPhone || "-"})`;
+        _d.getElementById('receipt-pj').innerText = lastCompletedOrder.custPayment || "-";
+        _d.getElementById('receipt-time').innerText = lastCompletedOrder.orderTime || "-";
+        _d.getElementById('receipt-total').innerText = formatRupiah(lastCompletedOrder.grandTotal || 0);
+        const itemsToRender = normalizeOrderItems(lastCompletedOrder);
+        _d.getElementById('receipt-items-list').innerHTML = itemsToRender.length === 0 ? `<div class="text-xs text-slate-400">Rincian tidak tersedia</div>` : itemsToRender.map(item => `<div class="flex justify-between text-xs"><span class="text-slate-700">${escapeHtml(item.name)} x${item.qty}</span><span class="font-semibold text-slate-800">${formatRupiah(item.subtotal || item.qty * item.price)}</span></div>`).join('');
+        if (isConfirmed) { header.className = "p-5 bg-emerald-600 text-white flex justify-between items-center"; icon.className = "fas fa-check-circle text-2xl"; title.innerText = "Pesanan Terkonfirmasi!"; badge.innerText = "TERKONFIRMASI (MASUK KAS)"; badge.className = "font-bold text-emerald-600"; totalLabel.innerText = "Total Pembayaran (Masuk Kas)"; pendingBanner.classList.add('hidden'); cancelSec.classList.add('hidden'); }
+        else if (isCancelled) { header.className = "p-5 bg-rose-600 text-white flex justify-between items-center"; icon.className = "fas fa-ban text-2xl"; title.innerText = "Pesanan Dibatalkan"; badge.innerText = "DIBATALKAN"; badge.className = "font-bold text-rose-600"; totalLabel.innerText = "Total Dibatalkan"; pendingBanner.classList.add('hidden'); cancelSec.classList.add('hidden'); }
+        else { header.className = "p-5 bg-amber-600 text-white flex justify-between items-center"; icon.className = "fas fa-hourglass-half text-2xl"; title.innerText = "Menunggu Konfirmasi Admin..."; badge.innerText = "MENUNGGU KONFIRMASI ADMIN"; badge.className = "font-bold text-amber-600"; totalLabel.innerText = "Total Tagihan (Belum Masuk Kas)"; pendingBanner.classList.remove('hidden'); cancelSec.classList.remove('hidden'); }
         _d.getElementById('order-receipt-modal').classList.remove('hidden'); _d.getElementById('order-receipt-modal').classList.add('flex');
       };
 
@@ -2770,327 +2565,491 @@
 
       _w.cancelCurrentOrder = async function() {
         if (!lastCompletedOrder || lastCompletedOrder.status !== "MENUNGGU_KONFIRMASI") return;
-        const orderId = lastCompletedOrder.orderId;
-        if (processingOrderIds.has(orderId)) return;
-        const reason = _d.getElementById('cancel-reason-input').value.trim() || "Dibatalkan pembeli";
-        if (!confirm(`Batalkan pesanan ${orderId} & kembalikan stok ke gudang?`)) return;
-
-        processingOrderIds.add(orderId);
-        const btnCancel = _d.getElementById('btn-cancel-order');
-        if (btnCancel) {
-          btnCancel.disabled = true;
-          btnCancel.innerHTML = `<i class="fas fa-spinner fa-spin"></i> <span>Membatalkan...</span>`;
-        }
-
-        const cancelTime = new Date().toLocaleString('id-ID');
+        const cancelReason = _d.getElementById('cancel-reason-input').value.trim() || "Dibatalkan pembeli";
+        if (!confirm(`Batalkan pesanan ${lastCompletedOrder.orderId} dan kembalikan stok ke gudang?`)) return;
+        const cancelTime = new Date().toLocaleString('id-ID'), targetOrder = { ...lastCompletedOrder };
         let updatedProductsPayload = [], newLogsPayload = [];
-        const targetOrd = ordersQueue.find(o => o.orderId === orderId) || lastCompletedOrder;
-
-        try {
-          await runOptimistic({
-            label: `Membatalkan ${orderId}...`, lockInventory: true,
-            apply: () => {
-              const restored = restoreStockFromOrder(targetOrd, `BATAL PESANAN PEMBELI`, cancelTime);
-              updatedProductsPayload = restored.updatedProductsPayload;
-              newLogsPayload = restored.newLogsPayload;
-              const qIdx = ordersQueue.findIndex(o => o.orderId === orderId);
-              if (qIdx !== -1) ordersQueue[qIdx] = { ...ordersQueue[qIdx], status: "DIBATALKAN", confirmedAt: cancelTime, cancelReason: reason };
-              lastCompletedOrder = { ...lastCompletedOrder, status: "DIBATALKAN", confirmedAt: cancelTime, cancelReason: reason };
-              openLastOrderModal();
-            },
-            commit: () => pushToSpreadsheet({ action: "cancel_order", orderId, status: "DIBATALKAN", cancelReason: reason, confirmedAt: cancelTime, updatedProducts: updatedProductsPayload, products, newLogs: newLogsPayload, orders: ordersQueue }),
-            onSuccess: async () => {
-              const returnedSummary = newLogsPayload.length > 0 ? newLogsPayload.map(l => `${l.productName} (+${l.qty})`).join(", ") : "Tidak ada stok katalog yg terpotong";
-              await sendToDiscord({
-                title: `PESANAN DIBATALKAN PEMBELI (${orderId})`,
-                color: 15548997,
-                fields: [
-                  { name: "Pemesan", value: `**${lastCompletedOrder.custName}** (${lastCompletedOrder.custPhone || "-"})`, inline: true },
-                  { name: "Alasan", value: reason, inline: false },
-                  { name: "Stok Dikembalikan", value: returnedSummary, inline: false }
-                ]
-              }, "cancel");
-            }
-          });
-        } finally {
-          processingOrderIds.delete(orderId);
-          if (btnCancel) {
-            btnCancel.disabled = false;
-            btnCancel.innerHTML = `<i class="fas fa-ban"></i> <span>Batalkan Pesanan &amp; Kembalikan Stok</span>`;
-          }
-        }
-      };
-
-      /* AUTENTIKASI & ROLE-BASED ACCESS (ADMIN / USER) */
-      function updateUserAuthUI() {
-        const authScreen = _d.getElementById('auth-screen'), storeApp = _d.getElementById('store-app'), navLabel = _d.getElementById('nav-auth-label'), btnHistory = _d.getElementById('btn-header-history');
-        const btnAdminNav = _d.getElementById('btn-admin-nav');
-        const btnWorkerNav = _d.getElementById('btn-worker-nav');
-        const btnWorkerHero = _d.getElementById('btn-worker-hero');
-
-        if (currentUser && normalizeUserStatus(currentUser.status) === "APPROVED") {
-          authScreen.classList.add('hidden'); storeApp.classList.remove('hidden'); storeApp.classList.add('flex');
-          if (navLabel) navLabel.innerText = currentUser.name.split(' ')[0];
-          if (btnHistory) { btnHistory.classList.remove('hidden'); btnHistory.classList.add('flex'); }
-          const adminOk = isCurrentUserAdmin();
-          isAdminAuthenticated = adminOk;
-          if (btnAdminNav) {
-            if (adminOk) { btnAdminNav.classList.remove('hidden'); btnAdminNav.classList.add('flex'); }
-            else { btnAdminNav.classList.add('hidden'); btnAdminNav.classList.remove('flex'); }
-          }
-          if (btnWorkerNav) {
-            if (adminOk) { btnWorkerNav.classList.remove('hidden'); btnWorkerNav.classList.add('flex'); }
-            else { btnWorkerNav.classList.add('hidden'); btnWorkerNav.classList.remove('flex'); }
-          }
-          if (btnWorkerHero) {
-            if (adminOk) { btnWorkerHero.classList.remove('hidden'); btnWorkerHero.classList.add('block'); }
-            else { btnWorkerHero.classList.add('hidden'); btnWorkerHero.classList.remove('block'); }
-          }
-          startSessionTimer();
-        } else {
-          authScreen.classList.remove('hidden'); storeApp.classList.add('hidden'); storeApp.classList.remove('flex');
-          isAdminAuthenticated = false;
-          if (btnAdminNav) { btnAdminNav.classList.add('hidden'); btnAdminNav.classList.remove('flex'); }
-          if (btnWorkerNav) { btnWorkerNav.classList.add('hidden'); btnWorkerNav.classList.remove('flex'); }
-          if (btnWorkerHero) { btnWorkerHero.classList.add('hidden'); btnWorkerHero.classList.remove('block'); }
-          if (btnHistory) btnHistory.classList.add('hidden');
-        }
-        const pendingUsers = registeredUsers.filter(u => normalizeUserStatus(u.status) === "PENDING").length;
-        const badge = _d.getElementById('tab-pending-users-badge'), countEl = _d.getElementById('pending-users-count'), totalEl = _d.getElementById('total-users-count');
-        if (badge) { if (pendingUsers > 0) { badge.innerText = pendingUsers; badge.classList.remove('hidden'); } else badge.classList.add('hidden'); }
-        if (countEl) countEl.innerText = pendingUsers; if (totalEl) totalEl.innerText = registeredUsers.length;
-      }
-
-      _w.switchAuthTab = function(tab) {
-        _d.getElementById('auth-form-login').classList.toggle('hidden', tab !== 'login');
-        _d.getElementById('auth-form-register').classList.toggle('hidden', tab !== 'register');
-        _d.getElementById('auth-tab-login').className = tab === 'login' ? "py-2.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-xs transition" : "py-2.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-700 transition";
-        _d.getElementById('auth-tab-register').className = tab === 'register' ? "py-2.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-xs transition" : "py-2.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-700 transition";
-      };
-
-      _w.submitLogin = async function() {
-        const rawUser = _d.getElementById('login-username').value.trim(), normUser = normalizeUsername(rawUser), pass = _d.getElementById('login-password').value;
-        if (!rawUser || !pass) { alert("Isi Username dan Password!"); return; }
-        await syncFromSpreadsheet(true);
-        const found = registeredUsers.find(u => (normalizeUsername(u.username) === normUser || String(u.phone || '').trim() === rawUser) && String(u.password) === String(pass));
-        if (!found) { alert("Username / Password salah!"); return; }
-        const st = normalizeUserStatus(found.status);
-        if (st === "PENDING") { alert("Akun Anda masih MENUNGGU ACC Admin."); return; }
-        if (st === "REJECTED") { alert("Akun Anda telah DITOLAK / dinonaktifkan oleh Admin."); return; }
-        currentUser = { ...found, role: normalizeUserRole(found.role), status: "APPROVED" };
-        isAdminAuthenticated = isCurrentUserAdmin();
-        recordUserActivity(true); saveLocalCache();
-        showToast(`Selamat datang, ${currentUser.name} (${currentUser.role})!`, 'success');
-      };
-
-      _w.submitRegister = async function() {
-        const name = _d.getElementById('reg-name').value.trim(), phone = _d.getElementById('reg-phone').value.trim(), group = _d.getElementById('reg-group').value.trim() || '-', username = normalizeUsername(_d.getElementById('reg-username').value), password = _d.getElementById('reg-password').value;
-        if (!name || !phone || !username || !password) { alert("Lengkapi semua kolom wajib!"); return; }
-        if (registeredUsers.some(u => normalizeUsername(u.username) === username)) { alert("Username sudah terdaftar!"); return; }
-        const newUser = { userId: "USR-" + Math.floor(100000 + Math.random() * 900000), name, phone, group, username, password, role: "USER", status: "PENDING", createdAt: new Date().toLocaleString('id-ID'), approvedAt: "" };
         await runOptimistic({
-          label: `Mendaftarkan akun ${name}...`, lockUsers: true,
-          apply: () => { registeredUsers.unshift(newUser); switchAuthTab('login'); },
-          commit: () => pushToSpreadsheet({ action: "register_user", newUser, users: registeredUsers }),
-          onSuccess: async () => { alert("Pendaftaran berhasil! Silakan tunggu ACC Admin."); }
+          label: `Membatalkan ${targetOrder.orderId}...`, lockInventory: true,
+          apply: () => {
+            const restored = restoreStockFromOrder(targetOrder, `Batal Pesanan Pembeli`, cancelTime);
+            updatedProductsPayload = restored.updatedProductsPayload; newLogsPayload = restored.newLogsPayload;
+            lastCompletedOrder.status = "DIBATALKAN"; lastCompletedOrder.cancelReason = cancelReason;
+            const qIdx = ordersQueue.findIndex(o => o.orderId === targetOrder.orderId);
+            if (qIdx !== -1) { ordersQueue[qIdx].status = "DIBATALKAN"; ordersQueue[qIdx].cancelReason = cancelReason; ordersQueue[qIdx].confirmedAt = cancelTime; }
+            _d.getElementById('cancel-reason-input').value = '';
+          },
+          commit: () => pushToSpreadsheet({ action: "cancel_order", orderId: targetOrder.orderId, status: "DIBATALKAN", confirmedAt: cancelTime, cancelReason, updatedProducts: updatedProductsPayload, products, newLogs: newLogsPayload, orders: ordersQueue }),
+          onSuccess: async () => { openLastOrderModal(); await sendToDiscord({ title: `PESANAN DIBATALKAN PEMBELI (${targetOrder.orderId})`, color: 15548997, fields: [{ name: "Pemesan", value: targetOrder.custName, inline: true }, { name: "Alasan", value: cancelReason, inline: true }] }, "cancel"); }
         });
       };
 
-      _w.openProfileModal = function() {
-        if (!currentUser) return;
-        isProfilePasswordVisible = false;
-        _d.getElementById('prof-name').innerText = currentUser.name;
-        _d.getElementById('prof-username').innerText = currentUser.username;
-        _d.getElementById('prof-password').innerText = '••••••••';
-        _d.getElementById('icon-toggle-prof-pass').className = 'fas fa-eye text-xs';
-        _d.getElementById('prof-phone').innerText = currentUser.phone;
-        const roleEl = _d.getElementById('prof-role');
-        if (roleEl) {
-          const role = normalizeUserRole(currentUser.role);
-          roleEl.innerText = role;
-          roleEl.className = role === 'ADMIN' ? 'font-bold text-rose-600' : 'font-bold text-indigo-700';
+      /* ADMIN KONFIRMASI PESANAN */
+      _w.confirmPendingOrder = async function(orderId) {
+        if (processingOrderIds.has(orderId)) return;
+        const orderIndex = ordersQueue.findIndex(o => o.orderId === orderId); if (orderIndex === -1) return; const orderObj = ordersQueue[orderIndex];
+        if (orderObj.status !== "MENUNGGU_KONFIRMASI") { showToast("Pesanan ini sudah diproses sebelumnya!", "info"); return; }
+        if (!confirm(`Konfirmasi pesanan ${orderObj.orderId}?\nUang masuk Kas Utama: +${formatRupiah(orderObj.grandTotal)}`)) return;
+        processingOrderIds.add(orderId);
+        const confirmTime = new Date().toLocaleString('id-ID'), prevSummary = { ...calculateFinanceSummary() };
+        let financeEntry = null, updatedSummary = null;
+        try {
+          await runOptimistic({
+            label: `Mengonfirmasi ${orderObj.orderId}...`,
+            apply: () => {
+              updatedSummary = updateLocalFinanceSummary("MASUK", orderObj.grandTotal);
+              financeEntry = { time: confirmTime, type: "MASUK", amount: Number(orderObj.grandTotal) || 0, endingBalance: updatedSummary.balance, pj: orderObj.custPayment, note: `Konfirmasi Pesanan (${orderObj.orderId}) - ${orderObj.custName}` };
+              financeLogs.unshift(financeEntry);
+              ordersQueue[orderIndex].status = "TERKONFIRMASI"; ordersQueue[orderIndex].confirmedAt = confirmTime;
+              if (lastCompletedOrder && lastCompletedOrder.orderId === orderObj.orderId) lastCompletedOrder = { ...ordersQueue[orderIndex] };
+            },
+            commit: () => pushToSpreadsheet({ action: "confirm_order", orderId: orderObj.orderId, status: "TERKONFIRMASI", confirmedAt: confirmTime, newFinanceLogs: [financeEntry], financeSummary: updatedSummary }),
+            onSuccess: async () => { await sendOrderConfirmationDiscordReport({ orderObj, prevBalance: prevSummary.balance, newBalance: updatedSummary.balance, confirmTime }); }
+          });
+        } finally { processingOrderIds.delete(orderId); }
+      };
+
+      _w.adminRejectOrder = async function(orderId) {
+        if (processingOrderIds.has(orderId)) return;
+        const orderIndex = ordersQueue.findIndex(o => o.orderId === orderId); if (orderIndex === -1) return; const orderObj = ordersQueue[orderIndex];
+        if (orderObj.status !== "MENUNGGU_KONFIRMASI") { showToast("Pesanan ini sudah diproses sebelumnya!", "info"); return; }
+        const reason = prompt(`Alasan penolakan ${orderObj.orderId}:`, "Pembayaran belum masuk / dibatalkan"); if (reason === null) return;
+        processingOrderIds.add(orderId);
+        const cleanReason = reason.trim() || "Ditolak Admin", cancelTime = new Date().toLocaleString('id-ID');
+        let updatedProductsPayload = [], newLogsPayload = [];
+        try {
+          await runOptimistic({
+            label: `Menolak ${orderObj.orderId} & meretur stok...`, lockInventory: true,
+            apply: () => {
+              const restored = restoreStockFromOrder(orderObj, `Batal Pesanan Admin`, cancelTime);
+              updatedProductsPayload = restored.updatedProductsPayload; newLogsPayload = restored.newLogsPayload;
+              ordersQueue[orderIndex].status = "DIBATALKAN"; ordersQueue[orderIndex].cancelReason = cleanReason; ordersQueue[orderIndex].confirmedAt = cancelTime;
+              if (lastCompletedOrder && lastCompletedOrder.orderId === orderObj.orderId) lastCompletedOrder = { ...ordersQueue[orderIndex] };
+            },
+            commit: () => pushToSpreadsheet({ action: "cancel_order", orderId: orderObj.orderId, status: "DIBATALKAN", confirmedAt: cancelTime, cancelReason: cleanReason, updatedProducts: updatedProductsPayload, products, newLogs: newLogsPayload, orders: ordersQueue }),
+            onSuccess: async () => { await sendToDiscord({ title: `PESANAN DITOLAK ADMIN (${orderObj.orderId})`, color: 15548997, fields: [{ name: "Pemesan", value: orderObj.custName, inline: true }, { name: "Alasan", value: cleanReason, inline: true }, { name: "Retur Stok", value: `${newLogsPayload.length} item dikembalikan ke gudang`, inline: true }] }, "cancel"); }
+          });
+        } finally { processingOrderIds.delete(orderId); }
+      };
+
+      function renderAdminOrders() {
+        updatePendingOrderBadges();
+        const pendingList = _d.getElementById('admin-pending-orders-list'), processedTable = _d.getElementById('admin-processed-orders-table');
+        if (!pendingList || !processedTable) return;
+        const pendingOrders = sortNewestFirst(ordersQueue.filter(o => o.status === "MENUNGGU_KONFIRMASI"), o => o.orderTime, o => o.orderId);
+        const confirmedOrders = ordersQueue.filter(o => o.status === "TERKONFIRMASI");
+        const cancelledOrders = ordersQueue.filter(o => o.status === "DIBATALKAN");
+        const processedOrders = sortNewestFirst(ordersQueue.filter(o => o.status !== "MENUNGGU_KONFIRMASI"), o => o.confirmedAt || o.orderTime, o => o.orderId);
+        const elStatPending = _d.getElementById('stat-orders-pending'), elStatConfirmed = _d.getElementById('stat-orders-confirmed'), elStatCancelled = _d.getElementById('stat-orders-cancelled');
+        if (elStatPending) elStatPending.innerText = pendingOrders.length;
+        if (elStatConfirmed) elStatConfirmed.innerText = confirmedOrders.length;
+        if (elStatCancelled) elStatCancelled.innerText = cancelledOrders.length;
+        pendingList.innerHTML = pendingOrders.length === 0 ? `<div class="text-center py-8 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-slate-400 text-xs">Tidak ada pesanan menunggu konfirmasi.</div>` : pendingOrders.map(o => {
+          const items = normalizeOrderItems(o), itemsSummary = items.length > 0 ? items.map(i => `${escapeHtml(i.name)} x${i.qty}`).join(', ') : '-';
+          return `<div class="bg-white border border-amber-200 rounded-xl p-4 shadow-xs flex flex-col md:flex-row justify-between gap-4"><div class="space-y-1"><div class="flex flex-wrap items-center gap-2"><span class="font-mono text-xs font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded">${escapeHtml(o.orderId)}</span><span class="font-bold text-sm text-slate-800">${escapeHtml(o.custName)}</span><span class="text-[11px] font-semibold bg-slate-800 text-white px-2 py-0.5 rounded">PJ: ${escapeHtml(o.custPayment)}</span></div><p class="text-xs text-slate-600">${itemsSummary}</p><p class="text-[11px] text-slate-400"><i class="fas fa-clock mr-1"></i>${escapeHtml(o.orderTime || '-')}${o.custNote && o.custNote !== '-' ? ` • Catatan: <span class="italic text-slate-600">${escapeHtml(o.custNote)}</span>` : ''}</p></div><div class="flex items-center gap-2 flex-wrap"><span class="font-bold text-amber-700 mr-2">${formatRupiah(o.grandTotal)}</span><button onclick="viewOrderDetailAdmin('${escapeHtml(o.orderId)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition"><i class="fas fa-receipt mr-1"></i> Struk</button><button onclick="adminRejectOrder('${escapeHtml(o.orderId)}')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition">Tolak &amp; Retur</button><button onclick="confirmPendingOrder('${escapeHtml(o.orderId)}')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition">Konfirmasi &amp; Masuk Kas</button></div></div>`;
+        }).join('');
+        const statusFilterEl = _d.getElementById('status-filter-orders'), statusFilterVal = statusFilterEl ? statusFilterEl.value : 'ALL';
+        const statusFilteredOrders = statusFilterVal === 'ALL' ? processedOrders : processedOrders.filter(o => o.status === statusFilterVal);
+        const filteredOrders = filterHistoryList(statusFilteredOrders, 'orders', o => {
+          const itemStr = normalizeOrderItems(o).map(i => i.name).join(' ');
+          return `${o.orderId} ${o.custName} ${o.custPhone || ''} ${o.custPayment} ${o.status} ${itemStr} ${o.cancelReason || ''}`;
+        }, o => o.confirmedAt || o.orderTime);
+        const pgOrders = getPaginatedSlice(filteredOrders, 'orders');
+        processedTable.innerHTML = filteredOrders.length === 0 ? `<tr><td colspan="7" class="p-6 text-center text-xs text-slate-400">Tidak ada riwayat pesanan.</td></tr>` : pgOrders.slice.map(o => {
+          const items = normalizeOrderItems(o), itemsSummary = items.length > 0 ? items.map(i => `${escapeHtml(i.name)} x${i.qty}`).join(', ') : '-';
+          const isConfirmed = o.status === "TERKONFIRMASI";
+          const badgeHtml = isConfirmed ? `<span class="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-[11px] font-bold whitespace-nowrap">TERKONFIRMASI</span>` : `<span class="bg-rose-100 text-rose-700 px-2 py-0.5 rounded text-[11px] font-bold whitespace-nowrap">DIBATALKAN</span>`;
+          return `<tr class="hover:bg-slate-50"><td class="p-3 font-mono text-xs font-bold whitespace-nowrap">${escapeHtml(o.orderId)}</td><td class="p-3 text-xs"><p class="font-bold text-slate-800">${escapeHtml(o.custName)}</p><p class="text-[11px] text-slate-500 line-clamp-1">${itemsSummary}</p>${!isConfirmed && o.cancelReason ? `<p class="text-[10px] text-rose-600 italic mt-0.5">Alasan: ${escapeHtml(o.cancelReason)}</p>` : ''}</td><td class="p-3 text-xs font-semibold text-slate-700">${escapeHtml(o.custPayment || '-')}</td><td class="p-3 text-right font-bold text-xs whitespace-nowrap">${formatRupiah(o.grandTotal)}</td><td class="p-3 text-center">${badgeHtml}</td><td class="p-3 text-[11px] text-slate-500 whitespace-nowrap">${escapeHtml(o.confirmedAt || o.orderTime || '-')}</td><td class="p-3 text-center whitespace-nowrap"><button onclick="viewOrderDetailAdmin('${escapeHtml(o.orderId)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition"><i class="fas fa-eye mr-1"></i> Struk</button></td></tr>`;
+        }).join('');
+        renderPaginationControls('pag-orders', 'orders', pgOrders.totalItems, pgOrders.totalPages, pgOrders.currentPage, 'orders');
+      }
+
+      /* ADMIN DASHBOARD & TABS */
+      _w.openAdminModal = function() {
+        if (!isCurrentUserAdmin()) {
+          showToast("Akses ditolak! Menu Inventory & Kas hanya untuk akun ber-role ADMIN.", "error");
+          return;
         }
-        _d.getElementById('prof-status').innerText = "AKTIF (APPROVED)";
-        renderUserOrderHistory();
-        _d.getElementById('profile-modal').classList.remove('hidden'); _d.getElementById('profile-modal').classList.add('flex');
+        isAdminAuthenticated = true;
+        _d.getElementById('admin-modal').classList.remove('hidden');
+        _d.getElementById('admin-modal').classList.add('flex');
+        _d.getElementById('admin-pin-screen').classList.add('hidden');
+        _d.getElementById('admin-dashboard').classList.remove('hidden');
+        _d.getElementById('admin-dashboard').classList.add('flex');
+        renderAdminData();
+        switchAdminTab('stok');
+        syncFromSpreadsheet(false);
       };
 
-      _w.toggleProfilePassword = function() {
-        if (!currentUser) return;
-        isProfilePasswordVisible = !isProfilePasswordVisible;
-        _d.getElementById('prof-password').innerText = isProfilePasswordVisible ? (currentUser.password || '-') : '••••••••';
-        _d.getElementById('icon-toggle-prof-pass').className = isProfilePasswordVisible ? 'fas fa-eye-slash text-xs' : 'fas fa-eye text-xs';
+      _w.closeAdminModal = function() { _d.getElementById('admin-modal').classList.add('hidden'); _d.getElementById('admin-modal').classList.remove('flex'); };
+
+      _w.switchAdminTab = function(tab) {
+        const tabs = ['stok', 'mutasi', 'keuangan', 'pesanan', 'pekerja', 'uangmerah', 'catatanpembeli', 'akun'];
+        const mobileBase = 'group relative shrink-0 md:w-full whitespace-nowrap text-left px-3 py-2 md:py-2.5 rounded-xl text-xs transition flex items-center justify-between gap-2 ';
+        tabs.forEach(t => {
+          const btn = _d.getElementById('tab-' + t), view = _d.getElementById('view-' + t);
+          if (view) view.classList.toggle('hidden', t !== tab);
+          if (btn) btn.className = mobileBase + (t === tab ? 'font-bold bg-amber-600 text-white shadow-xs' : 'font-semibold bg-white text-slate-600 hover:bg-slate-200/60 border border-slate-200/70');
+        });
+        if (tab === 'keuangan') renderFinanceData();
+        else if (tab === 'pesanan') renderAdminOrders();
+        else if (tab === 'pekerja') renderWorkerAdminTab();
+        else if (tab === 'uangmerah') renderRedMoneyData();
+        else if (tab === 'catatanpembeli') renderBuyerNotesTab();
+        else if (tab === 'akun') renderAdminUsersTab();
       };
 
-      _w.closeProfileModal = function() { _d.getElementById('profile-modal').classList.add('hidden'); _d.getElementById('profile-modal').classList.remove('flex'); };
-      _w.openUserHistoryModal = function() { openProfileModal(); };
+      function renderFinanceData() {
+        populateAllPjDropdowns();
+        const summary = calculateFinanceSummary();
+        _d.getElementById('fin-total-in').innerText = formatRupiah(summary.totalIn);
+        _d.getElementById('fin-total-out').innerText = formatRupiah(summary.totalOut);
+        _d.getElementById('fin-balance').innerText = formatRupiah(summary.balance);
+        _d.getElementById('fin-tx-count').innerText = `${financeLogs.length} Transaksi`;
+        const sortedFin = sortNewestFirst(financeLogs, l => l.time, l => `${l.type}-${l.amount}`);
+        const filteredFin = filterHistoryList(sortedFin, 'finance', l => `${l.type} ${l.pj} ${l.note} ${l.amount}`, l => l.time);
+        const pgFin = getPaginatedSlice(filteredFin, 'finance');
+        _d.getElementById('admin-finance-table').innerHTML = filteredFin.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">Belum ada transaksi kas.</td></tr>` : pgFin.slice.map(log => `<tr class="hover:bg-slate-50"><td class="p-3 text-xs text-slate-500">${escapeHtml(log.time)}</td><td class="p-3 text-center"><span class="${log.type === 'MASUK' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'} px-2 py-0.5 rounded text-xs font-bold">${log.type}</span></td><td class="p-3 text-right font-bold text-xs ${log.type === 'MASUK' ? 'text-emerald-700' : 'text-rose-700'}">${log.type === 'MASUK' ? '+' : '-'}${formatRupiah(log.amount)}</td><td class="p-3 text-right font-bold text-xs text-slate-800">${formatRupiah(log.endingBalance || 0)}</td><td class="p-3 text-xs font-semibold">${escapeHtml(log.pj || '-')}</td><td class="p-3 text-xs text-slate-600">${escapeHtml(log.note || '-')}</td></tr>`).join('');
+        renderPaginationControls('pag-finance', 'finance', pgFin.totalItems, pgFin.totalPages, pgFin.currentPage, 'finance');
+      }
 
-      _w.logoutUser = function() {
-        currentUser = null; isAdminAuthenticated = false; cart = [];
-        localStorage.removeItem('mugen_current_user'); localStorage.removeItem('mugen_last_activity');
-        closeProfileModal(); closeEditUserModal(); closeAdminModal(); updateCartBadge(); saveLocalCache();
+      _w.submitManualFinance = async function() {
+        const type = _d.getElementById('fin-type-select').value, amount = parseInt(_d.getElementById('fin-amount-input').value, 10) || 0, pj = _d.getElementById('fin-pj-select').value, note = _d.getElementById('fin-note-input').value.trim();
+        if (amount <= 0 || !note) { alert("Nominal & keterangan wajib diisi!"); return; }
+        const prevSummary = { ...calculateFinanceSummary() }; let financeEntry = null, updatedSummary = null;
+        await runOptimistic({
+          label: `Mencatat mutasi Kas Utama...`,
+          apply: () => { updatedSummary = updateLocalFinanceSummary(type, amount); financeEntry = { time: new Date().toLocaleString('id-ID'), type, amount, endingBalance: updatedSummary.balance, pj, note }; financeLogs.unshift(financeEntry); _d.getElementById('fin-amount-input').value = ''; _d.getElementById('fin-note-input').value = ''; },
+          commit: () => pushToSpreadsheet({ action: "add_finance", newFinanceLogs: [financeEntry], financeSummary: updatedSummary }),
+          onSuccess: async () => { await sendFinanceDiscordReport({ type, sourceCategory: "Mutasi Manual Kas Utama", pj, amount, prevBalance: prevSummary.balance, newBalance: updatedSummary.balance, note }); }
+        });
       };
 
-      function getCurrentUserOrders() {
-        if (!currentUser) return [];
-        const uName = normalizeUsername(currentUser.username), uPhone = String(currentUser.phone || '').trim();
-        return sortNewestFirst(ordersQueue.filter(o => (o.buyerUsername && normalizeUsername(o.buyerUsername) === uName) || (uPhone && String(o.custPhone || '').trim() === uPhone)), o => o.confirmedAt || o.orderTime, o => o.orderId);
+      function renderAdminData() {
+        _d.getElementById('inv-product-select').innerHTML = products.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (Stok: ${p.stock})</option>`).join('');
+        const filteredStock = filterHistoryList(products, 'stock', p => `${p.id} ${p.name} ${p.category}`, null);
+        const pgStock = getPaginatedSlice(filteredStock, 'stock');
+        _d.getElementById('admin-stock-table').innerHTML = filteredStock.length === 0 ? `<tr><td colspan="7" class="p-6 text-center text-xs text-slate-400">Tidak ada produk.</td></tr>` : pgStock.slice.map(p => `<tr class="hover:bg-slate-50"><td class="p-3 font-mono text-xs">${escapeHtml(p.id)}</td><td class="p-3 font-semibold">${escapeHtml(p.name)}</td><td class="p-3 text-xs">${escapeHtml(p.category)}</td><td class="p-3 text-xs font-semibold">${formatRupiah(p.price)}</td><td class="p-3 text-center font-bold">${p.stock} pcs</td><td class="p-3 text-center"><span class="${p.stock <= 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'} px-2 py-0.5 rounded text-xs font-bold">${p.stock <= 0 ? 'Habis' : 'Aman'}</span></td><td class="p-3 text-center whitespace-nowrap space-x-1"><button onclick="editMainCatalogProduct('${escapeHtml(p.id)}')" class="px-2 py-1 rounded bg-amber-100 text-amber-800 text-[11px] font-bold">Edit</button><button onclick="deleteMainCatalogProduct('${escapeHtml(p.id)}')" class="px-2 py-1 rounded bg-rose-100 text-rose-700 text-[11px] font-bold">Hapus</button></td></tr>`).join('');
+        renderPaginationControls('pag-stock', 'stock', pgStock.totalItems, pgStock.totalPages, pgStock.currentPage, 'adminData');
+        const sortedHistory = sortNewestFirst(inventoryLogs, l => l.time, l => `${l.productName}-${l.qty}`);
+        const filteredHistory = filterHistoryList(sortedHistory, 'history', l => `${l.productName} ${l.type} ${l.note}`, l => l.time);
+        const pgHistory = getPaginatedSlice(filteredHistory, 'history');
+        _d.getElementById('admin-history-table').innerHTML = filteredHistory.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">Belum ada riwayat stok.</td></tr>` : pgHistory.slice.map(log => `<tr class="hover:bg-slate-50"><td class="p-3 text-xs text-slate-500">${escapeHtml(log.time)}</td><td class="p-3 font-medium">${escapeHtml(log.productName)}</td><td class="p-3 text-center"><span class="${log.type === 'MASUK' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'} px-2 py-0.5 rounded text-xs font-bold">${log.type}</span></td><td class="p-3 text-center font-bold">${log.type === 'MASUK' ? '+' : '-'}${log.qty}</td><td class="p-3 text-center font-bold">${log.endingStock}</td><td class="p-3 text-xs text-slate-600">${escapeHtml(log.note)}</td></tr>`).join('');
+        renderPaginationControls('pag-history', 'history', pgHistory.totalItems, pgHistory.totalPages, pgHistory.currentPage, 'adminData');
+        renderFinanceData(); renderAdminOrders(); renderWorkerAdminTab(); renderRedMoneyData(); renderBuyerNotesTab(); renderAdminUsersTab();
+      }
+
+      _w.submitManualStock = async function() {
+        const prodId = _d.getElementById('inv-product-select').value, type = _d.getElementById('inv-type-select').value, qty = parseInt(_d.getElementById('inv-qty-input').value, 10), note = _d.getElementById('inv-note-input').value.trim() || "Penyesuaian manual admin";
+        if (!qty || qty <= 0) { alert("Masukkan jumlah valid!"); return; }
+        const prodIndex = products.findIndex(p => p.id === prodId); if (prodIndex === -1) return;
+        const oldStock = products[prodIndex].stock; if (type === 'KELUAR' && oldStock < qty) { alert("Stok tidak cukup!"); return; }
+        const newStock = type === 'MASUK' ? oldStock + qty : oldStock - qty, logEntry = { time: new Date().toLocaleString('id-ID'), productName: products[prodIndex].name, type, qty, endingStock: newStock, note };
+        await runOptimistic({
+          label: `Menyimpan mutasi stok ${products[prodIndex].name}...`, lockInventory: true,
+          apply: () => { products[prodIndex].stock = newStock; inventoryLogs.unshift(logEntry); _d.getElementById('inv-qty-input').value = ''; _d.getElementById('inv-note-input').value = ''; },
+          commit: () => pushToSpreadsheet({ action: "manual_stock", updatedProducts: [{ id: prodId, stock: newStock }], products, newLogs: [logEntry] }),
+          onSuccess: async () => { await sendToDiscord({ title: type === 'MASUK' ? "LAPORAN BARANG MASUK" : "LAPORAN BARANG KELUAR", color: type === 'MASUK' ? 5763719 : 15548997, fields: [{ name: "Barang", value: `**${products[prodIndex].name}**`, inline: true }, { name: "Jumlah", value: `${type === 'MASUK' ? '+' : '-'}${qty} pcs`, inline: true }, { name: "Sisa Akhir", value: `**${newStock} pcs**`, inline: true }, { name: "Keterangan", value: note, inline: false }] }, type === 'MASUK' ? 'masuk' : 'keluar'); }
+        });
+      };
+
+      /* AUTENTIKASI & ROLE AKUN */
+      function updateUserAuthUI() {
+        const authScreen = _d.getElementById('auth-screen'), storeApp = _d.getElementById('store-app'), navLabel = _d.getElementById('nav-auth-label'), btnNav = _d.getElementById('btn-auth-nav');
+        const btnWorkerNav = _d.getElementById('btn-worker-nav'), btnAdminNav = _d.getElementById('btn-admin-nav'), btnWorkerHero = _d.getElementById('btn-worker-hero');
+        const isApproved = currentUser && normalizeUserStatus(currentUser.status) === "APPROVED";
+        const isAdmin = isCurrentUserAdmin();
+
+        if (isApproved) {
+          if (authScreen) { authScreen.classList.add('hidden'); authScreen.classList.remove('flex'); }
+          if (storeApp) { storeApp.classList.remove('hidden'); storeApp.classList.add('flex'); }
+          if (navLabel) navLabel.innerText = isAdmin ? `${currentUser.username} (ADMIN)` : currentUser.username;
+          if (btnNav) btnNav.className = isAdmin
+            ? "flex items-center gap-2 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/50 transition"
+            : "flex items-center gap-2 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 transition";
+          startSessionTimer();
+        } else {
+          if (idleCheckInterval) { clearInterval(idleCheckInterval); idleCheckInterval = null; }
+          if (authScreen) { authScreen.classList.remove('hidden'); authScreen.classList.add('flex'); }
+          if (storeApp) { storeApp.classList.add('hidden'); storeApp.classList.remove('flex'); }
+        }
+
+        if (btnWorkerNav) {
+          btnWorkerNav.classList.toggle('hidden', !isAdmin);
+          btnWorkerNav.classList.toggle('flex', isAdmin);
+        }
+        if (btnAdminNav) {
+          btnAdminNav.classList.toggle('hidden', !isAdmin);
+          btnAdminNav.classList.toggle('flex', isAdmin);
+        }
+        if (btnWorkerHero) {
+          btnWorkerHero.classList.toggle('hidden', !isAdmin);
+        }
+
+        if (!isAdmin) {
+          isAdminAuthenticated = false;
+          const adminModal = _d.getElementById('admin-modal');
+          if (adminModal && !adminModal.classList.contains('hidden')) closeAdminModal();
+          const workerModal = _d.getElementById('worker-modal');
+          if (workerModal && !workerModal.classList.contains('hidden')) closeWorkerModal();
+        }
+
+        const pUsers = registeredUsers.filter(u => normalizeUserStatus(u.status) === "PENDING").length;
+        const tabBadge = _d.getElementById('tab-pending-users-badge'); if (tabBadge) { if (pUsers > 0) { tabBadge.innerText = pUsers; tabBadge.classList.remove('hidden'); } else tabBadge.classList.add('hidden'); }
+        const pCount = _d.getElementById('pending-users-count'); if (pCount) pCount.innerText = pUsers;
+        const tCount = _d.getElementById('total-users-count'); if (tCount) tCount.innerText = registeredUsers.length;
+        updateUserHistoryBadge();
       }
 
       function updateUserHistoryBadge() {
         const badge = _d.getElementById('nav-history-badge'); if (!badge) return;
         const count = getCurrentUserOrders().length;
-        if (count > 0) { badge.innerText = count; badge.classList.remove('hidden'); } else badge.classList.add('hidden');
+        if (currentUser && count > 0) { badge.innerText = count; badge.classList.remove('hidden'); } else badge.classList.add('hidden');
+      }
+
+      _w.openUserHistoryModal = function() {
+        _w.openProfileModal();
+        setTimeout(() => { const el = _d.getElementById('prof-order-history-list'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 150);
+      };
+
+      _w.openProfileModal = function() {
+        if (!currentUser) return;
+        isProfilePasswordVisible = false;
+        _d.getElementById('prof-name').innerText = currentUser.fullName || '-';
+        _d.getElementById('prof-username').innerText = currentUser.username || '-';
+        _d.getElementById('prof-password').innerText = '••••••••';
+        _d.getElementById('prof-password').className = 'font-mono font-bold text-slate-800 tracking-widest';
+        _d.getElementById('icon-toggle-prof-pass').className = 'fas fa-eye text-xs';
+        _d.getElementById('prof-phone').innerText = currentUser.phone || '-';
+        const isAdm = isCurrentUserAdmin();
+        const roleEl = _d.getElementById('prof-role');
+        if (roleEl) {
+          roleEl.innerText = isAdm ? 'ADMIN' : 'USER';
+          roleEl.className = isAdm
+            ? 'font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded text-xs'
+            : 'font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded text-xs';
+        }
+        _d.getElementById('prof-status').innerText = "AKTIF (DI-ACC)";
+        _d.getElementById('prof-status').className = "font-bold text-emerald-700";
+        paginationState.userOrders = 1;
+        renderUserOrderHistory();
+        _d.getElementById('profile-modal').classList.remove('hidden');
+        _d.getElementById('profile-modal').classList.add('flex');
+      };
+
+      _w.toggleProfilePassword = function() {
+        if (!currentUser) return;
+        const passEl = _d.getElementById('prof-password'), iconEl = _d.getElementById('icon-toggle-prof-pass');
+        isProfilePasswordVisible = !isProfilePasswordVisible;
+        if (isProfilePasswordVisible) { passEl.innerText = currentUser.password || '-'; passEl.className = 'font-mono font-bold text-slate-800'; iconEl.className = 'fas fa-eye-slash text-xs text-indigo-600'; }
+        else { passEl.innerText = '••••••••'; passEl.className = 'font-mono font-bold text-slate-800 tracking-widest'; iconEl.className = 'fas fa-eye text-xs'; }
+      };
+
+      _w.closeProfileModal = function() { _d.getElementById('profile-modal').classList.add('hidden'); _d.getElementById('profile-modal').classList.remove('flex'); };
+
+      _w.switchAuthTab = function(tab) {
+        const isLogin = tab === 'login';
+        _d.getElementById('auth-form-login').classList.toggle('hidden', !isLogin);
+        _d.getElementById('auth-form-register').classList.toggle('hidden', isLogin);
+        _d.getElementById('auth-tab-login').className = isLogin ? "py-2.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-xs transition" : "py-2.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-700 transition";
+        _d.getElementById('auth-tab-register').className = !isLogin ? "py-2.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-xs transition" : "py-2.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-700 transition";
+      };
+
+      function getCurrentUserOrders() {
+        if (!currentUser) return [];
+        const uid = String(currentUser.userId || "").trim(), uname = normalizeUsername(currentUser.username), uphone = String(currentUser.phone || "").trim();
+        return sortNewestFirst(ordersQueue.filter(o => (uid && String(o.userId || "").trim() === uid) || (uname && normalizeUsername(o.username) === uname) || (uphone && String(o.custPhone || "").trim() === uphone)), o => o.confirmedAt || o.orderTime, o => o.orderId);
       }
 
       _w.onUserOrderStatusFilterChange = function() { paginationState.userOrders = 1; renderUserOrderHistory(); };
 
       function renderUserOrderHistory() {
-        const container = _d.getElementById('prof-order-history-list'), countEl = _d.getElementById('prof-history-count'), filterVal = _d.getElementById('prof-order-status-filter').value;
-        if (!container) return;
-        const allMine = getCurrentUserOrders(), filtered = filterVal === 'ALL' ? allMine : allMine.filter(o => o.status === filterVal);
-        if (countEl) countEl.innerText = `${filtered.length} Pesanan`;
-        const pg = getPaginatedSlice(filtered, 'userOrders');
-        container.innerHTML = filtered.length === 0 ? `<div class="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-xs text-slate-400">Belum ada pesanan.</div>` : pg.slice.map(ord => `<div class="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1"><div class="flex justify-between font-bold"><span class="font-mono text-amber-700">${escapeHtml(ord.orderId)}</span><span>${escapeHtml(ord.status)}</span></div><p class="text-slate-600">${normalizeOrderItems(ord).map(i => `${escapeHtml(i.name)} (${i.qty}x)`).join(', ')}</p><div class="flex justify-between text-slate-500"><span>${escapeHtml(ord.orderTime)}</span><span class="font-bold text-slate-800">${formatRupiah(ord.grandTotal)}</span></div></div>`).join('');
-        renderPaginationControls('pag-user-orders', 'userOrders', pg.totalItems, pg.totalPages, pg.currentPage, 'userOrders');
+        const listEl = _d.getElementById('prof-order-history-list'), countEl = _d.getElementById('prof-history-count'), filterEl = _d.getElementById('prof-order-status-filter');
+        if (!listEl) return;
+        const myOrders = getCurrentUserOrders(), statusFilter = filterEl ? filterEl.value : 'ALL';
+        const filteredOrders = statusFilter === 'ALL' ? myOrders : myOrders.filter(o => o.status === statusFilter);
+        if (countEl) countEl.innerText = statusFilter === 'ALL' ? `${myOrders.length} Pesanan` : `${filteredOrders.length}/${myOrders.length}`;
+        const pgUser = getPaginatedSlice(filteredOrders, 'userOrders');
+        listEl.innerHTML = filteredOrders.length === 0 ? `<div class="text-center py-6 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-xs text-slate-400">Belum ada histori pesanan.</div>` : pgUser.slice.map(o => `<div class="border border-slate-200 rounded-xl p-3 bg-white flex flex-col gap-1.5"><div class="flex justify-between"><span class="font-mono text-xs font-bold">${escapeHtml(o.orderId)}</span><span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${o.status === 'TERKONFIRMASI' ? 'bg-emerald-100 text-emerald-700' : o.status === 'DIBATALKAN' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}">${o.status}</span></div><div class="flex justify-between items-center text-xs"><span class="font-bold text-amber-700">${formatRupiah(o.grandTotal)}</span><button onclick="openUserOrderReceipt('${escapeHtml(o.orderId)}')" class="bg-slate-800 text-white px-2.5 py-1 rounded-lg font-bold text-[11px]">Lihat Struk</button></div></div>`).join('');
+        renderPaginationControls('pag-user-orders', 'userOrders', pgUser.totalItems, pgUser.totalPages, pgUser.currentPage, 'userOrders');
       }
 
-      /* TAB 8: MANAJEMEN AKUN (ADMIN) */
-      function renderAdminUsersTab() {
-        updateUserAuthUI();
-        const pendingList = _d.getElementById('admin-pending-users-list'), usersTable = _d.getElementById('admin-users-table');
-        if (!pendingList || !usersTable) return;
-        const pendingUsers = registeredUsers.filter(u => normalizeUserStatus(u.status) === "PENDING");
-        pendingList.innerHTML = pendingUsers.length === 0 ? `<div class="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-xs text-slate-400">Tidak ada akun menunggu ACC.</div>` : pendingUsers.map(u => `<div class="bg-white border border-sky-200 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3"><div><p class="font-bold text-sm text-slate-800">${escapeHtml(u.name)} <span class="text-xs font-mono text-sky-700">(@${escapeHtml(u.username)})</span></p><p class="text-xs text-slate-500">No IC: ${escapeHtml(u.phone)} • Kelompok: ${escapeHtml(u.group || '-')}</p></div><div class="flex gap-2"><button onclick="updateUserStatus('${escapeHtml(u.userId)}', 'REJECTED')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Tolak</button><button onclick="updateUserStatus('${escapeHtml(u.userId)}', 'APPROVED')" class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white">ACC Akun</button></div></div>`).join('');
-        const filteredUsers = filterHistoryList(registeredUsers, 'users', u => `${u.userId} ${u.name} ${u.username} ${u.phone} ${u.group} ${u.role || 'USER'} ${u.status}`, u => getUserCreatedAt(u));
-        const pg = getPaginatedSlice(filteredUsers, 'users');
-        usersTable.innerHTML = filteredUsers.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">Tidak ada akun terdaftar.</td></tr>` : pg.slice.map(u => {
-          const st = normalizeUserStatus(u.status);
-          const role = normalizeUserRole(u.role);
-          const badgeCls = st === "APPROVED" ? "bg-emerald-100 text-emerald-700" : st === "REJECTED" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-800";
-          const roleCls = role === "ADMIN" ? "bg-rose-600 text-white" : "bg-slate-200 text-slate-700";
-          return `<tr class="hover:bg-slate-50">
-            <td class="p-3 font-mono text-xs font-bold">${escapeHtml(u.userId)}</td>
-            <td class="p-3 text-xs font-bold">${escapeHtml(u.name)}<br><span class="font-normal text-slate-500">${escapeHtml(u.group || '-')}</span></td>
-            <td class="p-3 text-xs font-mono">${escapeHtml(u.username)}<br><span class="text-slate-500">${escapeHtml(u.phone)}</span></td>
-            <td class="p-3 text-center space-y-1"><span class="${roleCls} px-2 py-0.5 rounded text-[10px] font-bold block w-fit mx-auto">${role}</span><span class="${badgeCls} px-2 py-0.5 rounded text-[10px] font-bold block w-fit mx-auto">${st}</span></td>
-            <td class="p-3 text-xs text-slate-500">${escapeHtml(formatUserDate(getUserCreatedAt(u)))}</td>
-            <td class="p-3 text-center whitespace-nowrap space-x-1">
-              <button onclick="openEditUserModal('${escapeHtml(u.userId)}')" class="px-2 py-1 rounded bg-sky-100 text-sky-700 text-[11px] font-bold">Edit</button>
-              <button onclick="deleteUserAccount('${escapeHtml(u.userId)}')" class="px-2 py-1 rounded bg-rose-100 text-rose-700 text-[11px] font-bold">Hapus</button>
-            </td>
-          </tr>`;
-        }).join('');
-        renderPaginationControls('pag-users', 'users', pg.totalItems, pg.totalPages, pg.currentPage, 'users');
-      }
+      _w.openUserOrderReceipt = function(orderId) {
+        const found = ordersQueue.find(o => o.orderId === orderId); if (!found) return;
+        lastCompletedOrder = { ...found }; closeProfileModal(); openLastOrderModal();
+      };
 
-      _w.updateUserStatus = async function(userId, newStatus) {
-        const idx = registeredUsers.findIndex(u => String(u.userId) === String(userId)); if (idx === -1) return;
-        const status = normalizeUserStatus(newStatus), uname = normalizeUsername(registeredUsers[idx].username);
+      /* PERBAIKAN FUNGSI LOGIN */
+      _w.submitLogin = async function() {
+        const rawUser = _d.getElementById('login-username').value.trim(),
+              normUser = normalizeUsername(rawUser),
+              pass = String(_d.getElementById('login-password').value || '').trim();
+
+        if (!rawUser || !pass) { alert("Isi Username dan Password!"); return; }
+        await syncFromSpreadsheet(true);
+
+        if (registeredUsers.length === 0) {
+          alert("Data akun belum berhasil dimuat dari Google Sheets. Pastikan koneksi internet & URL Apps Script benar.");
+          return;
+        }
+
+        const cleanInputPhone = rawUser.replace(/\s+/g, '');
+        const found = registeredUsers.find(u => {
+          const matchUser =
+            normalizeUsername(u.username) === normUser ||
+            String(u.phone || '').replace(/\s+/g, '') === cleanInputPhone;
+          const matchPass = String(u.password || '').trim() === pass;
+          return matchUser && matchPass;
+        });
+
+        if (!found) { alert("Username / Password salah!"); return; }
+        const st = normalizeUserStatus(found.status);
+        if (st === "PENDING") { alert("Akun masih menunggu ACC dari Admin!"); return; }
+        if (st === "REJECTED") { alert("Akun Anda ditolak / dinonaktifkan oleh Admin!"); return; }
+
+        currentUser = {
+          ...found,
+          role: normalizeUserRole(found.role),
+          status: "APPROVED"
+        };
+        localStorage.setItem('mugen_login_time', String(Date.now()));
+        recordUserActivity(true);
+        saveLocalCache();
+        showToast(
+          isCurrentUserAdmin() ? `Selamat datang ADMIN, ${currentUser.fullName}!` : `Selamat datang, ${currentUser.fullName}!`,
+          'success'
+        );
+      };
+
+      _w.submitRegister = async function() {
+        const fullName = _d.getElementById('reg-name').value.trim(), phone = _d.getElementById('reg-phone').value.trim(), group = _d.getElementById('reg-group').value.trim() || "-", username = normalizeUsername(_d.getElementById('reg-username').value), password = _d.getElementById('reg-password').value;
+        if (!fullName || !phone || !username || !password) { alert("Lengkapi semua kolom wajib!"); return; }
+        if (registeredUsers.some(u => normalizeUsername(u.username) === username)) { alert("Username sudah terpakai!"); return; }
+        const newUser = { userId: "USR-" + Math.floor(100000 + Math.random() * 900000), createdAt: new Date().toLocaleString('id-ID'), fullName, phone, group, username, password, role: "USER", status: "PENDING", approvedAt: "" };
         await runOptimistic({
-          label: `Mengubah status akun ke ${status}...`, lockUsers: true,
-          apply: () => {
-            registeredUsers[idx].status = status;
-            if (status === "APPROVED") registeredUsers[idx].approvedAt = new Date().toLocaleString('id-ID');
-            pendingUserStatusLocks.set(userId, { status, until: Date.now() + 30000 });
-            pendingUserStatusLocks.set(uname, { status, until: Date.now() + 30000 });
-          },
-          commit: () => pushToSpreadsheet({ action: "update_user_status", userId, username: uname, status, approvedAt: registeredUsers[idx].approvedAt, users: registeredUsers })
+          label: `Mendaftarkan akun ${username}...`, lockUsers: true,
+          apply: () => { registeredUsers.unshift(newUser); ['reg-name','reg-phone','reg-group','reg-username','reg-password'].forEach(id => _d.getElementById(id).value = ''); switchAuthTab('login'); },
+          commit: () => pushToSpreadsheet({ action: "register_user", newUser, users: registeredUsers }),
+          onSuccess: async () => { alert("Pendaftaran berhasil! Tunggu Admin meng-ACC akun Anda."); }
         });
       };
 
+      _w.logoutUser = function() {
+        if (!confirm("Keluar dari akun?")) return;
+        currentUser = null; isAdminAuthenticated = false; cart = [];
+        localStorage.removeItem('mugen_login_time'); localStorage.removeItem('mugen_last_activity');
+        saveLocalCache(); closeProfileModal(); closeEditUserModal(); closeAdminModal(); closeWorkerModal();
+      };
+
+      /* MANAJEMEN AKUN ADMIN (TAMBAH, EDIT, HAPUS, ACC, ROLE) */
       _w.adminAddUser = async function() {
-        const name = _d.getElementById('admin-user-name').value.trim(), phone = _d.getElementById('admin-user-phone').value.trim(), group = _d.getElementById('admin-user-group').value.trim() || '-', username = normalizeUsername(_d.getElementById('admin-user-username').value), password = _d.getElementById('admin-user-password').value, role = normalizeUserRole(_d.getElementById('admin-user-role').value), status = normalizeUserStatus(_d.getElementById('admin-user-status').value);
-        if (!name || !phone || !username || !password) { alert("Lengkapi kolom wajib!"); return; }
-        if (registeredUsers.some(u => normalizeUsername(u.username) === username)) { alert("Username sudah ada!"); return; }
-        const newUser = { userId: "USR-" + Math.floor(100000 + Math.random() * 900000), name, phone, group, username, password, role, status, createdAt: new Date().toLocaleString('id-ID'), approvedAt: status === "APPROVED" ? new Date().toLocaleString('id-ID') : "" };
+        const fullName = _d.getElementById('admin-user-name').value.trim();
+        const phone = _d.getElementById('admin-user-phone').value.trim();
+        const group = _d.getElementById('admin-user-group').value.trim() || "-";
+        const username = normalizeUsername(_d.getElementById('admin-user-username').value);
+        const password = _d.getElementById('admin-user-password').value;
+        const role = normalizeUserRole(_d.getElementById('admin-user-role').value);
+        const status = normalizeUserStatus(_d.getElementById('admin-user-status').value);
+        if (!fullName || !phone || !username || !password) { alert("Lengkapi Nama, No IC, Username, dan Password!"); return; }
+        if (registeredUsers.some(u => normalizeUsername(u.username) === username)) { alert(`Username "${username}" sudah terpakai!`); return; }
+        const nowStr = new Date().toLocaleString('id-ID');
+        const newUser = {
+          userId: "USR-" + Math.floor(100000 + Math.random() * 900000),
+          createdAt: nowStr,
+          fullName, phone, group, username, password, role, status,
+          approvedAt: status === "APPROVED" ? nowStr : ""
+        };
         await runOptimistic({
-          label: `Menambah akun ${name} (${role})...`, lockUsers: true,
-          apply: () => { registeredUsers.unshift(newUser); ['admin-user-name','admin-user-phone','admin-user-group','admin-user-username','admin-user-password'].forEach(id => _d.getElementById(id).value = ''); },
+          label: `Menambahkan akun ${username} (${role})...`, lockUsers: true,
+          apply: () => {
+            registeredUsers.unshift(newUser);
+            ['admin-user-name','admin-user-phone','admin-user-group','admin-user-username','admin-user-password'].forEach(id => { const el = _d.getElementById(id); if (el) el.value = ''; });
+            _d.getElementById('admin-user-role').value = 'USER';
+            _d.getElementById('admin-user-status').value = 'APPROVED';
+          },
           commit: () => pushToSpreadsheet({ action: "register_user", newUser, users: registeredUsers })
         });
       };
 
       _w.openEditUserModal = function(userId) {
-        const u = registeredUsers.find(x => String(x.userId) === String(userId)); if (!u) return;
-        _d.getElementById('edit-user-id').value = u.userId; _d.getElementById('edit-user-id-label').innerText = u.userId; _d.getElementById('edit-user-old-username').value = u.username;
-        _d.getElementById('edit-user-name').value = u.name; _d.getElementById('edit-user-phone').value = u.phone; _d.getElementById('edit-user-group').value = u.group || '-';
-        _d.getElementById('edit-user-username').value = u.username; _d.getElementById('edit-user-password').value = u.password || '';
+        const u = registeredUsers.find(x => String(x.userId).trim() === String(userId).trim());
+        if (!u) { showToast("Akun tidak ditemukan.", "error"); return; }
+        _d.getElementById('edit-user-id').value = u.userId;
+        _d.getElementById('edit-user-old-username').value = u.username;
+        _d.getElementById('edit-user-id-label').innerText = u.userId;
+        _d.getElementById('edit-user-name').value = u.fullName || '';
+        _d.getElementById('edit-user-phone').value = u.phone || '';
+        _d.getElementById('edit-user-group').value = u.group && u.group !== '-' ? u.group : '';
+        _d.getElementById('edit-user-username').value = u.username || '';
+        _d.getElementById('edit-user-password').value = u.password || '';
         _d.getElementById('edit-user-role').value = normalizeUserRole(u.role);
         _d.getElementById('edit-user-status').value = normalizeUserStatus(u.status);
         _d.getElementById('edit-user-created-at').value = getUserCreatedAt(u);
-        _d.getElementById('edit-user-modal').classList.remove('hidden'); _d.getElementById('edit-user-modal').classList.add('flex');
+        _d.getElementById('edit-user-modal').classList.remove('hidden');
+        _d.getElementById('edit-user-modal').classList.add('flex');
       };
 
-      _w.closeEditUserModal = function() { _d.getElementById('edit-user-modal').classList.add('hidden'); _d.getElementById('edit-user-modal').classList.remove('flex'); };
+      _w.closeEditUserModal = function() {
+        _d.getElementById('edit-user-modal').classList.add('hidden');
+        _d.getElementById('edit-user-modal').classList.remove('flex');
+      };
 
       _w.saveEditUser = async function() {
-        const userId = String(_d.getElementById('edit-user-id').value || '').trim();
+        const userId = _d.getElementById('edit-user-id').value.trim();
         const oldUsername = normalizeUsername(_d.getElementById('edit-user-old-username').value);
-        const name = _d.getElementById('edit-user-name').value.trim();
+        const fullName = _d.getElementById('edit-user-name').value.trim();
         const phone = _d.getElementById('edit-user-phone').value.trim();
         const group = _d.getElementById('edit-user-group').value.trim() || '-';
         const username = normalizeUsername(_d.getElementById('edit-user-username').value);
         const password = _d.getElementById('edit-user-password').value;
         const role = normalizeUserRole(_d.getElementById('edit-user-role').value);
         const status = normalizeUserStatus(_d.getElementById('edit-user-status').value);
-        const createdAt = _d.getElementById('edit-user-created-at').value.trim();
+        const createdAtInput = _d.getElementById('edit-user-created-at').value.trim();
 
-        if (!name || !phone || !username || !password) {
-          alert("Lengkapi semua kolom wajib!");
+        if (!fullName || !phone || !username || !password) {
+          alert("Nama, No IC, Username, dan Password wajib diisi!");
           return;
         }
 
-        const idx = registeredUsers.findIndex(u => String(u.userId || '').trim() === userId);
-        if (idx === -1) {
-          showToast("Akun tidak ditemukan!", "error");
-          return;
-        }
+        const idx = registeredUsers.findIndex(u => String(u.userId).trim() === userId);
+        if (idx === -1) { alert("Akun tidak ditemukan!"); return; }
 
-        // Cek bentrok username dengan akun lain
-        const duplicate = registeredUsers.some(
-          (u, i) => i !== idx && normalizeUsername(u.username) === username
-        );
-        if (duplicate) {
-          alert(`Username "${username}" sudah digunakan akun lain!`);
-          return;
-        }
+        const duplicate = registeredUsers.some((u, i) => i !== idx && normalizeUsername(u.username) === username);
+        if (duplicate) { alert(`Username "${username}" sudah dipakai oleh akun lain!`); return; }
 
+        const existing = registeredUsers[idx];
+        const finalCreatedAt = createdAtInput || getUserCreatedAt(existing) || new Date().toLocaleString('id-ID');
+        const approvedAt = status === "APPROVED" ? (existing.approvedAt || new Date().toLocaleString('id-ID')) : (existing.approvedAt || "");
         const updatedUser = {
-          ...registeredUsers[idx],
+          ...existing,
           userId,
-          name,
+          fullName,
           phone,
           group,
           username,
           password,
           role,
           status,
-          createdAt: createdAt || getUserCreatedAt(registeredUsers[idx]),
-          approvedAt: status === "APPROVED"
-            ? (registeredUsers[idx].approvedAt || new Date().toLocaleString('id-ID'))
-            : registeredUsers[idx].approvedAt
+          createdAt: finalCreatedAt,
+          approvedAt
         };
 
-        const btnSave = _d.getElementById('btn-save-edit-user');
-        if (btnSave) {
-          btnSave.disabled = true;
-          btnSave.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> Menyimpan...`;
-        }
+        const btn = _d.getElementById('btn-save-edit-user');
+        if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> Menyimpan...`; }
 
         try {
-          await runOptimistic({
-            label: `Menyimpan akun ${userId}...`,
+          const res = await runOptimistic({
+            label: `Menyimpan perubahan akun ${username}...`,
             lockUsers: true,
             apply: () => {
               registeredUsers[idx] = updatedUser;
-              if (currentUser && (String(currentUser.userId || '').trim() === userId || normalizeUsername(currentUser.username) === oldUsername)) {
-                currentUser = { ...updatedUser };
+              const lockObj = { data: { ...updatedUser }, until: Date.now() + 30000 };
+              pendingUserDataLocks.set(userId, lockObj);
+              pendingUserDataLocks.set(username, lockObj);
+              if (oldUsername) pendingUserDataLocks.set(oldUsername, lockObj);
+              if (currentUser && String(currentUser.userId).trim() === userId) {
+                currentUser = { ...currentUser, ...updatedUser };
               }
-              // Kunci data selama 90 detik agar auto-sync tidak menimpa hasil edit
-              const lockUntil = Date.now() + 90000;
-              pendingUserStatusLocks.set(userId, { status, until: lockUntil });
-              pendingUserDataLocks.set(userId, { data: { ...updatedUser }, until: lockUntil });
               closeEditUserModal();
             },
             commit: () => pushToSpreadsheet({
@@ -3099,178 +3058,66 @@
               oldUsername,
               updatedUser,
               users: registeredUsers
-            }),
-            onRollback: () => {
-              pendingUserDataLocks.delete(userId);
-              pendingUserStatusLocks.delete(userId);
-            }
+            })
           });
-        } finally {
-          if (btnSave) {
-            btnSave.disabled = false;
-            btnSave.innerHTML = `<i class="fas fa-save mr-1"></i> Simpan Perubahan`;
+          if (!res.ok) {
+            pendingUserDataLocks.delete(userId);
+            pendingUserDataLocks.delete(username);
+            if (oldUsername) pendingUserDataLocks.delete(oldUsername);
           }
+        } finally {
+          if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fas fa-save mr-1"></i> Simpan Perubahan`; }
         }
       };
 
-      _w.deleteUserAccount = async function(userId) {
-        const idx = registeredUsers.findIndex(u => String(u.userId) === String(userId)); if (idx === -1) return;
-        const target = registeredUsers[idx]; if (!confirm(`Hapus permanen akun ${target.name} (@${target.username})?`)) return;
+      _w.adminDeleteUser = async function(userId) {
+        const idx = registeredUsers.findIndex(u => String(u.userId).trim() === String(userId).trim());
+        if (idx === -1) return;
+        const target = registeredUsers[idx];
+        if (currentUser && String(currentUser.userId).trim() === String(userId).trim()) {
+          alert("Anda tidak bisa menghapus akun yang sedang digunakan login!");
+          return;
+        }
+        if (!confirm(`Hapus permanen akun "${target.fullName}" (@${target.username})?`)) return;
         await runOptimistic({
-          label: `Menghapus akun ${target.name}...`, lockUsers: true,
+          label: `Menghapus akun @${target.username}...`, lockUsers: true,
           apply: () => { registeredUsers.splice(idx, 1); },
           commit: () => pushToSpreadsheet({ action: "delete_user", userId, username: target.username, users: registeredUsers })
         });
       };
 
-      /* ADMIN DASHBOARD (OTOMATIS AKTIF UNTUK ROLE ADMIN) */
-      _w.openAdminModal = function() {
-        if (!isCurrentUserAdmin()) {
-          showToast("Akses ditolak! Menu ini hanya untuk akun ber-role ADMIN.", "error");
-          return;
-        }
-        const modal = _d.getElementById('admin-modal');
-        modal.classList.remove('hidden'); modal.classList.add('flex');
-        isAdminAuthenticated = true;
-        _d.getElementById('admin-pin-screen').classList.add('hidden');
-        _d.getElementById('admin-dashboard').classList.remove('hidden');
-        _d.getElementById('admin-dashboard').classList.add('flex');
-        renderAdminData();
-        switchAdminTab('stok');
-      };
-
-      _w.closeAdminModal = function() { _d.getElementById('admin-modal').classList.add('hidden'); _d.getElementById('admin-modal').classList.remove('flex'); };
-
-      _w.switchAdminTab = function(tab) {
-        ['stok','mutasi','keuangan','pesanan','pekerja','uangmerah','catatanpembeli','akun'].forEach(t => {
-          const view = _d.getElementById(`view-${t}`), btn = _d.getElementById(`tab-${t}`);
-          if (view) view.classList.toggle('hidden', t !== tab);
-          if (btn) {
-            if (t === tab) {
-              btn.className = "group relative shrink-0 md:w-full whitespace-nowrap text-left px-3 py-2 md:py-2.5 rounded-xl text-xs font-bold bg-amber-600 text-white shadow-xs transition flex items-center justify-between gap-2";
-            } else {
-              btn.className = "group relative shrink-0 md:w-full whitespace-nowrap text-left px-3 py-2 md:py-2.5 rounded-xl text-xs font-semibold bg-white text-slate-600 hover:bg-slate-200/60 border border-slate-200/70 transition flex items-center justify-between gap-2";
-            }
-          }
+      _w.adminUpdateUserStatus = async function(userId, newStatus) {
+        const idx = registeredUsers.findIndex(u => String(u.userId).trim() === String(userId).trim()); if (idx === -1) return;
+        const targetUser = registeredUsers[idx], cleanStatus = normalizeUserStatus(newStatus), approvedAt = cleanStatus === "APPROVED" ? new Date().toLocaleString('id-ID') : "";
+        await runOptimistic({
+          label: `Memperbarui status @${targetUser.username}...`, lockUsers: true,
+          apply: () => { registeredUsers[idx].status = cleanStatus; registeredUsers[idx].approvedAt = approvedAt; const lockObj = { status: cleanStatus, until: Date.now() + 30000 }; pendingUserStatusLocks.set(userId, lockObj); pendingUserStatusLocks.set(normalizeUsername(targetUser.username), lockObj); if (currentUser && String(currentUser.userId).trim() === String(userId).trim()) currentUser.status = cleanStatus; },
+          commit: () => pushToSpreadsheet({ action: "update_user_status", userId, username: targetUser.username, status: cleanStatus, approvedAt, users: registeredUsers })
         });
-        if (tab === 'keuangan') renderFinanceData();
-        else if (tab === 'pesanan') renderAdminOrders();
-        else if (tab === 'pekerja') renderWorkerAdminTab();
-        else if (tab === 'uangmerah') renderRedMoneyData();
-        else if (tab === 'catatanpembeli') renderBuyerNotesTab();
-        else if (tab === 'akun') renderAdminUsersTab();
-        else renderAdminData();
       };
 
-      function renderAdminData() {
-        const invSelect = _d.getElementById('inv-product-select');
-        if (invSelect) { const prev = invSelect.value; invSelect.innerHTML = products.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (Stok: ${p.stock})</option>`).join(''); if (prev && invSelect.querySelector(`option[value="${prev}"]`)) invSelect.value = prev; }
-        const stockTable = _d.getElementById('admin-stock-table');
-        if (stockTable) {
-          const filteredStock = filterHistoryList(products, 'stock', p => `${p.id} ${p.name} ${p.category}`);
-          const pgStock = getPaginatedSlice(filteredStock, 'stock');
-          stockTable.innerHTML = filteredStock.length === 0 ? `<tr><td colspan="7" class="p-6 text-center text-xs text-slate-400">Produk tidak ditemukan.</td></tr>` : pgStock.slice.map(p => `<tr><td class="p-3 font-mono text-xs font-bold">${escapeHtml(p.id)}</td><td class="p-3 text-xs font-bold">${escapeHtml(p.name)}</td><td class="p-3 text-xs">${escapeHtml(p.category)}</td><td class="p-3 text-xs font-semibold">${formatRupiah(p.price)}</td><td class="p-3 text-center font-bold">${p.stock}</td><td class="p-3 text-center"><span class="${p.stock > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'} px-2 py-0.5 rounded text-xs font-bold">${p.stock > 0 ? 'AMAN' : 'HABIS'}</span></td><td class="p-3 text-center whitespace-nowrap space-x-1"><button onclick="editMainCatalogProduct('${escapeHtml(p.id)}')" class="px-2 py-1 rounded bg-amber-100 text-amber-800 text-xs font-bold">Edit</button><button onclick="deleteMainCatalogProduct('${escapeHtml(p.id)}')" class="px-2 py-1 rounded bg-rose-100 text-rose-700 text-xs font-bold">Hapus</button></td></tr>`).join('');
-          renderPaginationControls('pag-stock', 'stock', pgStock.totalItems, pgStock.totalPages, pgStock.currentPage, 'adminData');
-        }
-        const histTable = _d.getElementById('admin-history-table');
-        if (histTable) {
-          const sortedLogs = sortNewestFirst(inventoryLogs, l => l.time, l => `${l.productName}-${l.qty}`);
-          const filteredLogs = filterHistoryList(sortedLogs, 'history', l => `${l.productName} ${l.type} ${l.note}`, l => l.time);
-          const pgLogs = getPaginatedSlice(filteredLogs, 'history');
-          histTable.innerHTML = filteredLogs.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">Belum ada riwayat stok.</td></tr>` : pgLogs.slice.map(l => {
-            const isMasuk = l.type === 'MASUK';
-            return `<tr><td class="p-3 text-xs text-slate-500">${escapeHtml(l.time)}</td><td class="p-3 text-xs font-bold">${escapeHtml(l.productName)}</td><td class="p-3 text-center"><span class="${isMasuk ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'} px-2 py-0.5 rounded text-xs font-bold">${escapeHtml(l.type)}</span></td><td class="p-3 text-center font-bold">${isMasuk ? '+' : '-'}${l.qty}</td><td class="p-3 text-center font-bold">${l.endingStock}</td><td class="p-3 text-xs text-slate-600">${escapeHtml(l.note)}</td></tr>`;
-          }).join('');
-          renderPaginationControls('pag-history', 'history', pgLogs.totalItems, pgLogs.totalPages, pgLogs.currentPage, 'adminData');
-        }
-        renderFinanceData(); renderAdminOrders(); renderWorkerAdminTab(); renderRedMoneyData(); renderBuyerNotesTab(); renderAdminUsersTab();
+      function renderAdminUsersTab() {
+        const pendingList = _d.getElementById('admin-pending-users-list'), usersTable = _d.getElementById('admin-users-table');
+        if (!pendingList || !usersTable) return;
+        const pendingUsers = registeredUsers.filter(u => normalizeUserStatus(u.status) === "PENDING");
+        const activeUsers = sortNewestFirst(registeredUsers.filter(u => normalizeUserStatus(u.status) !== "PENDING"), u => getUserCreatedAt(u), u => u.userId);
+        pendingList.innerHTML = pendingUsers.length === 0 ? `<div class="text-center py-8 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-slate-400 text-xs">Tidak ada pendaftaran menunggu ACC.</div>` : pendingUsers.map(u => `<div class="bg-white border border-sky-200 rounded-xl p-4 flex flex-col sm:flex-row justify-between gap-3"><div class="text-xs"><p class="font-bold text-slate-800">${escapeHtml(u.fullName)} (@${escapeHtml(u.username)})</p><p class="text-slate-500">No IC: ${escapeHtml(u.phone)} • Kelompok: ${escapeHtml(u.group)} • Role: <strong>${normalizeUserRole(u.role)}</strong></p><p class="text-[11px] text-slate-400 mt-0.5"><i class="fas fa-calendar-alt mr-1"></i>Daftar: ${escapeHtml(formatUserDate(getUserCreatedAt(u)))}</p></div><div class="flex gap-1.5 flex-wrap"><button onclick="openEditUserModal('${escapeHtml(u.userId)}')" class="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-800 text-xs font-bold"><i class="fas fa-edit mr-1"></i>Edit</button><button onclick="adminUpdateUserStatus('${escapeHtml(u.userId)}', 'REJECTED')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold">Tolak</button><button onclick="adminUpdateUserStatus('${escapeHtml(u.userId)}', 'APPROVED')" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">ACC Akun</button></div></div>`).join('');
+        const filteredUsers = filterHistoryList(activeUsers, 'users', u => `${u.userId} ${u.fullName} ${u.username} ${u.phone} ${u.group} ${u.role || 'USER'} ${u.status}`, u => getUserCreatedAt(u));
+        const pgUsers = getPaginatedSlice(filteredUsers, 'users');
+        usersTable.innerHTML = filteredUsers.length === 0 ? `<tr><td colspan="6" class="p-6 text-center text-xs text-slate-400">Tidak ada akun terdaftar.</td></tr>` : pgUsers.slice.map(u => {
+          const isApproved = normalizeUserStatus(u.status) === "APPROVED", role = normalizeUserRole(u.role), isAdm = role === "ADMIN";
+          return `<tr class="hover:bg-slate-50"><td class="p-3 font-mono text-xs">${escapeHtml(u.userId)}</td><td class="p-3 text-xs"><strong>${escapeHtml(u.fullName)}</strong><br><span class="text-slate-500">${escapeHtml(u.group)}</span></td><td class="p-3 text-xs font-mono">${escapeHtml(u.username)} / ${escapeHtml(u.phone)}</td><td class="p-3 text-center"><div class="flex flex-col items-center gap-1"><span class="${isAdm ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-slate-100 text-slate-600'} px-2 py-0.5 rounded text-[10px] font-bold">${role}</span><span class="${isApproved ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'} px-2 py-0.5 rounded text-[10px] font-bold">${isApproved ? 'AKTIF' : 'DITOLAK'}</span></div></td><td class="p-3 text-xs text-slate-600 whitespace-nowrap">${escapeHtml(formatUserDate(getUserCreatedAt(u)))}</td><td class="p-3 text-center whitespace-nowrap space-x-1"><button onclick="openEditUserModal('${escapeHtml(u.userId)}')" class="px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-bold"><i class="fas fa-edit"></i> Edit</button><button onclick="adminUpdateUserStatus('${escapeHtml(u.userId)}', '${isApproved ? 'REJECTED' : 'APPROVED'}')" class="px-2 py-1 rounded ${isApproved ? 'bg-rose-50 text-rose-700' : 'bg-emerald-600 text-white'} text-[11px] font-bold">${isApproved ? 'Nonaktifkan' : 'ACC'}</button><button onclick="adminDeleteUser('${escapeHtml(u.userId)}')" class="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"><i class="fas fa-trash"></i></button></td></tr>`;
+        }).join('');
+        renderPaginationControls('pag-users', 'users', pgUsers.totalItems, pgUsers.totalPages, pgUsers.currentPage, 'users');
       }
 
-      /* TAB 1: SIMPAN STOK MANUAL */
-      _w.submitManualStock = async function() {
-        const btn = _d.getElementById('btn-save-stock');
-        const prodId = String(_d.getElementById('inv-product-select').value || '').trim();
-        const type = _d.getElementById('inv-type-select').value;
-        const qty = parseInt(_d.getElementById('inv-qty-input').value, 10) || 0;
-        const note = _d.getElementById('inv-note-input').value.trim() || "Koreksi stok manual";
-
-        if (!prodId || qty <= 0) {
-          alert("Pilih produk & masukkan jumlah yang valid (> 0)!");
-          return;
-        }
-        const idx = products.findIndex(p => String(p.id).trim() === prodId);
-        if (idx === -1) {
-          alert("Produk tidak ditemukan!");
-          return;
-        }
-        const cur = Number(products[idx].stock) || 0;
-        if (type === 'KELUAR' && cur < qty) {
-          alert(`Stok tidak cukup! Sisa stok ${products[idx].name}: ${cur} pcs.`);
-          return;
-        }
-
-        const newStock = type === 'MASUK' ? cur + qty : cur - qty;
-        const waktu = new Date().toLocaleString('id-ID');
-        const prodName = products[idx].name;
-        const logEntry = { time: waktu, productName: prodName, type, qty, endingStock: newStock, note };
-
-        if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> Menyimpan...`; }
-
-        try {
-          await runOptimistic({
-            label: `Memperbarui stok ${prodName}...`,
-            lockInventory: true,
-            apply: () => {
-              products[idx].stock = newStock;
-              inventoryLogs.unshift(logEntry);
-              _d.getElementById('inv-qty-input').value = '';
-              _d.getElementById('inv-note-input').value = '';
-            },
-            commit: () => pushToSpreadsheet({
-              action: "manual_stock",
-              productId: prodId,
-              newStock,
-              updatedProducts: [{ id: prodId, stock: newStock }],
-              products,
-              newLogs: [logEntry]
-            }),
-            onSuccess: async () => {
-              await sendToDiscord({
-                title: type === "MASUK" ? "BARANG MASUK MANUAL" : "BARANG KELUAR MANUAL",
-                color: type === "MASUK" ? 5763719 : 15548997,
-                fields: [
-                  { name: "Produk", value: `**${prodName}**`, inline: true },
-                  { name: "Jumlah", value: `${type === "MASUK" ? "+" : "-"}${qty} pcs`, inline: true },
-                  { name: "Sisa Akhir", value: `**${newStock} pcs**`, inline: true },
-                  { name: "PJ / Keterangan", value: note, inline: false }
-                ]
-              }, type === "MASUK" ? "masuk" : "keluar");
-            }
-          });
-        } finally {
-          if (btn) { btn.disabled = false; btn.innerHTML = "Simpan Stok"; }
-        }
-      };
-
-      /* INISIALISASI */
-      function initApp() {
-        normalizeAllHistoriesNewestFirst();
-        populateAllPjDropdowns();
-        updateUserAuthUI();
-        updateLastOrderButton();
-        updatePendingOrderBadges();
-        updateWorkerBadges();
-        updateUnpaidSalaryBadge();
-        updateBuyerNoteBadges();
-        updateUserHistoryBadge();
-        renderCategoryButtons();
-        renderProducts();
-        syncFromSpreadsheet(false);
-        setInterval(() => syncFromSpreadsheet(false), STORE_CONFIG.realtimeIntervalMs);
+      /* INITIALIZE */
+      if (currentUser && normalizeUserStatus(currentUser.status) === "APPROVED") {
+        const lastAct = parseInt(localStorage.getItem('mugen_last_activity') || '0', 10);
+        if (lastAct > 0 && Date.now() - lastAct >= IDLE_TIMEOUT_MS) { currentUser = null; localStorage.removeItem('mugen_current_user'); }
       }
-
-      if (_d.readyState === 'loading') _d.addEventListener('DOMContentLoaded', initApp);
-      else initApp();
+      normalizeAllHistoriesNewestFirst(); updateUserAuthUI(); renderCategoryButtons(); renderProducts(); populateAllPjDropdowns(); updateLastOrderButton(); updatePendingOrderBadges(); updateWorkerBadges(); updateUnpaidSalaryBadge(); updateBuyerNoteBadges(); syncFromSpreadsheet(false);
+      setInterval(() => syncFromSpreadsheet(false), STORE_CONFIG.realtimeIntervalMs);
     })(window, document);
   </script>
 </body>
